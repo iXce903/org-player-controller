@@ -1,0 +1,19 @@
+# Gradle
+.gradle/
+build/
+out/
+libs/*.jar
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Fabric
+run/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "org-player-controller",
+  "version": "${version}",
+  "name": "Org Player Controller",
+  "description": "A standalone GUI controller for Carpet Org Addition playerManager.",
+  "authors": ["iXce"],
+  "license": "MIT",
+  "environment": "*",
+  "mixins": [
+    "org-player-controller.mixins.json",
+    {
+      "config": "org-player-controller.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "entrypoints": {
+    "main": [
+      "com.ixce.orgplayercontroller.OrgPlayerController"
+    ],
+    "client": [
+      "com.ixce.orgplayercontroller.client.OrgPlayerControllerClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "minecraft": "1.21.8",
+    "fabric-api": "*",
+    "carpet": "*",
+    "carpet-org-addition": ">=1.41.0 <=1.41.7"
+  }
+}

@@ -23,6 +23,19 @@ final class PlayerDetailsScreen extends ControllerScreen {
     PlayerRow player;
     private String draft;
     private boolean loading;
+    private String failure;
+
+    void awaitRefresh() {
+        failure = null;
+        playerMissing = false;
+        loading = true;
+    }
+
+    void failed(String status) {
+        awaitRefresh();
+        failure = status;
+        rebuildControls();
+    }
     private final String nameArgument;
     private boolean playerMissing;
 
@@ -167,6 +180,7 @@ final class PlayerDetailsScreen extends ControllerScreen {
         PlayerRow updated = snapshot.stream()
                 .filter(row -> row.name().equalsIgnoreCase(this.player.name()))
                 .findFirst().orElse(null);
+        failure = null;
         if (updated == null) {
             if (!this.playerMissing) {
                 this.playerMissing = true;
@@ -184,10 +198,9 @@ final class PlayerDetailsScreen extends ControllerScreen {
     }
 
     private void rebuildControls() {
-        if (owner().game().currentScreen == owner()
-                && owner().selectedDetails == this) {
+        if (owner().selectedDetails == this && owner().game().currentScreen == owner()) {
             owner().rebuild();
-        } else {
+        } else if (owner().game().currentScreen == this) {
             this.clearAndInit();
         }
     }
@@ -245,7 +258,8 @@ final class PlayerDetailsScreen extends ControllerScreen {
                         String.format(Locale.ROOT, "%.1f", health.current()),
                         String.format(Locale.ROOT, "%.1f", health.maximum()))
                 : null;
-        Text status = this.playerMissing ? Text.translatable("gui.org-player-controller.player_missing")
+        Text status = failure != null ? Text.translatable("screen.org-player-controller.list." + failure)
+                : this.playerMissing ? Text.translatable("gui.org-player-controller.player_missing")
                 : player.occupied() ? Text.translatable("gui.org-player-controller.occupied")
                 : loading ? Text.translatable("screen.org-player-controller.list.loading")
                 : filterLabel(this.player.online() ? Filter.ONLINE : Filter.OFFLINE);
@@ -255,7 +269,7 @@ final class PlayerDetailsScreen extends ControllerScreen {
         int statusOffset = renderer.getWidth(name) + 6;
         context.drawText(renderer, renderer.trimToWidth(status.getString(), Math.max(0, titleWidth - statusOffset)),
                 left + 34 + statusOffset, top + 8,
-                playerMissing || player.occupied() ? WARNING : loading || !player.online() ? MUTED : ONLINE, true);
+                failure != null || playerMissing || player.occupied() ? WARNING : loading || !player.online() ? MUTED : ONLINE, true);
 
         int x = left + 34;
         int right = left + 257;

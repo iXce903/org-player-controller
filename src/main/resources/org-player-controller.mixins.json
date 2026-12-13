@@ -2,7 +2,7 @@
   "required": true,
   "package": "com.ixce.orgplayercontroller.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["PlayerManagerCommandMixin", "DelayedScheduleAccessor", "ReloginScheduleAccessor", "ActionPackAccessor", "ActionAccessor"],
+  "mixins": ["PlayerManagerCommandMixin", "DelayedScheduleAccessor", "ReloginScheduleAccessor", "ActionPackAccessor", "ActionAccessor", "AutoLoginAccessor"],
   "injectors": {
     "defaultRequire": 1
   }

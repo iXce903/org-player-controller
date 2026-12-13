@@ -13,6 +13,9 @@ import static com.ixce.orgplayercontroller.client.screen.PanelRenderer.*;
 import static com.ixce.orgplayercontroller.client.screen.PlayerListScreen.*;
 
 final class GroupBrowserScreen extends ControllerScreen {
+    private List<PlayerRow> indexedRoster;
+    private final Map<String, List<PlayerRow>> byGroup = new TreeMap<>();
+    private final Map<String, Integer> online = new TreeMap<>();
     private String group;
     private String query = "";
     private TextFieldWidget search;
@@ -35,20 +38,23 @@ final class GroupBrowserScreen extends ControllerScreen {
     protected void init() {
         int left = this.width / 2 - 130;
         int top = this.height / 2 - 92;
-        Map<String, Integer> counts = new TreeMap<>();
-        Map<String, Integer> online = new TreeMap<>();
-        for (PlayerRow player : owner().allPlayers) {
-            for (String name : player.groups()) {
-                counts.merge(name, 1, Integer::sum);
-                if (player.online()) online.merge(name, 1, Integer::sum);
+        if (indexedRoster != owner().allPlayers) {
+            indexedRoster = owner().allPlayers;
+            byGroup.clear();
+            online.clear();
+            for (PlayerRow player : indexedRoster) {
+                for (String name : player.groups()) {
+                    byGroup.computeIfAbsent(name, ignored -> new java.util.ArrayList<>()).add(player);
+                    if (player.online()) online.merge(name, 1, Integer::sum);
+                }
             }
         }
-        boolean renamed = pendingName != null && counts.containsKey(pendingName) && !counts.containsKey(pendingFrom);
+        boolean renamed = pendingName != null && byGroup.containsKey(pendingName) && !byGroup.containsKey(pendingFrom);
         if (renamed) query = "";
         String filter = query.strip().toLowerCase(java.util.Locale.ROOT);
-        List<String> groups = counts.keySet().stream()
+        List<String> groups = byGroup.keySet().stream()
                 .filter(name -> name.toLowerCase(java.util.Locale.ROOT).contains(filter)).toList();
-        noMatches = groups.isEmpty() && !counts.isEmpty();
+        noMatches = groups.isEmpty() && !byGroup.isEmpty();
         boolean focusSearch = search != null && search.isFocused();
         search = addDrawableChild(new TextFieldWidget(textRenderer, left + 2, top + 5, 120, BUTTON_HEIGHT, ui("group_search")));
         search.setMaxLength(64);
@@ -76,8 +82,7 @@ final class GroupBrowserScreen extends ControllerScreen {
             this.group = groups.isEmpty() ? null : groups.getFirst();
             this.memberPage = 0;
         }
-        this.members = this.group == null ? List.of() : owner().allPlayers.stream()
-                .filter(player -> player.groups().contains(this.group)).toList();
+        this.members = group == null ? List.of() : byGroup.getOrDefault(group, List.of());
         this.groupPages = Math.max(1, Math.ceilDiv(groups.size(), VISIBLE_ROWS));
         this.memberPages = Math.max(1, Math.ceilDiv(this.members.size(), VISIBLE_ROWS));
         this.groupPage = Math.min(this.groupPage, this.groupPages - 1);
@@ -86,7 +91,7 @@ final class GroupBrowserScreen extends ControllerScreen {
         int start = this.groupPage * VISIBLE_ROWS;
         for (int index = start; index < Math.min(start + VISIBLE_ROWS, groups.size()); index++) {
             String name = groups.get(index);
-            String count = " (" + online.getOrDefault(name, 0) + "/" + counts.get(name) + ")";
+            String count = " (" + online.getOrDefault(name, 0) + "/" + byGroup.get(name).size() + ")";
             String label = shorten(textRenderer, name, 114 - this.textRenderer.getWidth(count)) + count;
             ButtonWidget row = this.addDrawableChild(new ButtonWidget(
                     left + 2, top + 24 + (index - start) * BUTTON_ROW_STEP, 120, BUTTON_HEIGHT,

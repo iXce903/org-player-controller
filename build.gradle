@@ -45,7 +45,7 @@ dependencies {
     modImplementation "maven.modrinth:L0bOPIqR:${findProperty('org_version_id') ?: '7NtyRZWA'}"
 }
 
-def modVersion = project.version.toString()
+def modVersion = project.version.toString().replaceFirst('^v', '')
 processResources {
     inputs.property "version", modVersion
 
@@ -67,5 +67,41 @@ java {
 jar {
     from("LICENSE") {
         rename { "${it}_${archives_base_name}" }
+    }
+}
+
+// Isolated client probe. Its entry point and test world never ship in the mod.
+sourceSets {
+    probe {
+        java.srcDir 'verification/java'
+        resources.srcDir 'verification/resources'
+        compileClasspath += sourceSets.client.compileClasspath + sourceSets.client.output + sourceSets.main.output
+        runtimeClasspath += sourceSets.client.runtimeClasspath + output
+    }
+}
+
+def probeDir = "build/checks/world-${System.currentTimeMillis()}"
+loom {
+    runs {
+        checks {
+            client()
+            source sourceSets.probe
+            runDir probeDir
+            programArgs '--width', '1000', '--height', '600', '--username', 'OPCTest'
+            vmArgs '-XX:ActiveProcessorCount=6', '-Xmx2G'
+        }
+    }
+}
+
+tasks.named('runChecks') {
+    doFirst {
+        def options = file("${probeDir}/options.txt")
+        options.parentFile.mkdirs()
+        options.text = 'onboardAccessibility:false\nlang:zh_cn\nguiScale:2\nrenderDistance:3\nsimulationDistance:5\npauseOnLostFocus:false\ntutorialStep:none\n'
+    }
+    doLast {
+        if (!file("${probeDir}/logs/latest.log").text.contains('PROBE DONE')) {
+            throw new GradleException('Client probe did not complete')
+        }
     }
 }

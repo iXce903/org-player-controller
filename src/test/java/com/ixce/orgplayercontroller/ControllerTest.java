@@ -142,4 +142,54 @@ public class ControllerTest {
         assertThrows(IllegalArgumentException.class, () -> buffer.append("x".repeat(JsonParts.LIMIT + 1)));
         assertThrows(IllegalArgumentException.class, () -> buffer.finish("0"));
     }
+
+    @Test public void batchesTrackOverlappingNamesIndependently() {
+        var a = new ControllerLogic.Batch("A_", 3, 1);
+        var b = new ControllerLogic.Batch("a_", 2, 4);
+        assertTrue(a.observe("a_2"::equals));
+        assertFalse(a.observe("a_2"::equals));
+        assertEquals(2, a.remaining());
+        assertEquals(3, b.remaining());
+        assertTrue(b.observe("a_2"::equals));
+        assertEquals(2, b.remaining());
+        for (int i = 1; i < 1300; i++) assertFalse(a.expired());
+        assertTrue(a.expired());
+        assertFalse(b.expired());
+    }
+
+    @Test public void generatedNameIncludesSeparatorAndLongestNumber() {
+        assertTrue(ControllerLogic.fitsName("abcdefghijklm", 99, 16));
+        assertFalse(ControllerLogic.fitsName("abcdefghijklm", 100, 16));
+        assertTrue(ControllerLogic.fitsName("abcdefghijklm_", 99, 16));
+        assertTrue(ControllerLogic.fitsName("abcdefghijklm", 100, 40));
+        assertThrows(IllegalArgumentException.class, () -> new ControllerLogic.Batch("A_", 1, 257));
+    }
+
+    @Test public void verificationWaitDoesNotConsumeDispatchBudget() {
+        var jobs = new java.util.ArrayDeque<>(List.of(1, 2, 3, 4));
+        assertEquals(Integer.valueOf(3), ControllerLogic.nextReady(jobs, n -> n >= 3));
+        assertEquals(List.of(4, 1, 2), List.copyOf(jobs));
+        assertNull(ControllerLogic.nextReady(jobs, n -> false));
+        assertEquals(List.of(4, 1, 2), List.copyOf(jobs));
+    }
+
+    @Test public void rosterIndexHandlesTenThousandRowsAndRemoval() {
+        List<PlayerRow> rows = new ArrayList<>();
+        for (int i = 0; i < 10000; i++) rows.add(new PlayerRow("Bot" + i, true, true, true, false,
+                "", List.of(), Map.of(), null, null, null));
+        var index = ControllerLogic.index(rows);
+        assertEquals(10000, index.size());
+        assertEquals(Integer.valueOf(9999), index.get("bot9999"));
+        rows.removeFirst();
+        var updated = ControllerLogic.index(rows);
+        assertFalse(updated.containsKey("bot0"));
+        assertEquals(Integer.valueOf(9998), updated.get("bot9999"));
+    }
+
+    @Test public void rosterFingerprintIncludesUnicodeAndChanges() {
+        String digest = JsonParts.fingerprint("玩家");
+        assertEquals(64, digest.length());
+        assertEquals(digest, JsonParts.fingerprint("玩家"));
+        assertNotEquals(digest, JsonParts.fingerprint("玩家2"));
+    }
 }

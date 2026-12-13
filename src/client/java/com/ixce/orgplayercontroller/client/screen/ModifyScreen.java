@@ -42,6 +42,7 @@ final class ModifyScreen extends ControllerScreen {
         String nameArgument = StringArgumentType.escapeIfRequired(this.name);
         this.apply.clear();
         this.clear.clear();
+        var drafts = delays.stream().map(field -> field.getText()).toList();
         this.delays.clear();
         for (FakePlayerStartupAction action : FakePlayerStartupAction.values()) {
             int index = this.delays.size();
@@ -53,6 +54,7 @@ final class ModifyScreen extends ControllerScreen {
             delay.setTextPredicate(value -> value.isEmpty()
                     || (value.matches("[0-9]+") && Long.parseLong(value) <= Integer.MAX_VALUE));
             delay.setPlaceholder(Text.literal("ticks"));
+            if (index < drafts.size()) delay.setText(drafts.get(index));
             this.delays.add(delay);
             this.apply.add(this.addDrawableChild(ButtonWidget.builder(Text.translatable("gui.org-player-controller.startup_set"),
                     button -> owner().sendCommand(command
@@ -86,7 +88,7 @@ final class ModifyScreen extends ControllerScreen {
 
     @Override
     public void close() {
-        this.client.setScreen(this.previous);
+        owner().returnTo(this.previous);
         owner().refreshPlayers();
     }
 

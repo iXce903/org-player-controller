@@ -1,5 +1,6 @@
 package com.ixce.orgplayercontroller;
 
+import net.minecraft.util.math.Direction;
 import carpet.fakes.ServerPlayerInterface;
 import carpet.helpers.EntityPlayerActionPack.Action;
 import carpet.helpers.EntityPlayerActionPack.ActionType;
@@ -48,6 +49,13 @@ public final class PlayerListNetwork {
     private static final TypeToken<List<PlayerRow>> ROWS = new TypeToken<>() {};
     private static final TypeToken<List<ScheduleRow>> SCHEDULES = new TypeToken<>() {};
     private static final int MAX_JSON_LENGTH = JsonParts.LIMIT;
+
+    private record Roster(String json, String fingerprint) {
+        Roster(String json) { this(json, JsonParts.fingerprint(json)); }
+    }
+
+    // Shared only for the current tick. Permissions are checked on every request.
+    private static final Map<MinecraftServer, Roster> ROSTERS = new java.util.concurrent.ConcurrentHashMap<>();
 
     private PlayerListNetwork() {
     }
@@ -153,6 +161,16 @@ public final class PlayerListNetwork {
                         && (!key.equals("sneak") || canUse(root, source, "player", "player", "unsneak"))).then(target));
             }
             dispatcher.register(toggle);
+            var once = CommandManager.literal("opcAction")
+                    .requires(source -> canUse(root, source, "playerManager", "list"));
+            SINGLE_ACTIONS.forEach((key, command) -> {
+                String[] path = ("player player " + command).split(" ");
+                once.then(CommandManager.literal(key).requires(source -> canUse(root, source, path))
+                        .then(CommandManager.argument("name", StringArgumentType.string())
+                                .executes(ctx -> singleAction(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), key))));
+            });
+            dispatcher.register(once);
             dispatcher.register(CommandManager.literal("opcRenameGroup")
                     .requires(source -> canUse(root, source, "playerManager", "group", "add")
                             && canUse(root, source, "playerManager", "group", "remove"))
@@ -192,13 +210,15 @@ public final class PlayerListNetwork {
         PayloadTypeRegistry.playS2C().register(ScheduleResponse.ID, ScheduleResponse.CODEC);
         PayloadTypeRegistry.playC2S().register(Query.ID, Query.CODEC);
         GroupJobs.register();
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ROSTERS::remove);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(ROSTERS::remove);
         ServerPlayNetworking.registerGlobalReceiver(ScheduleRequest.ID, (request, context) ->
                 schedules(context.player(), request.sequence(), "", false));
         ServerPlayNetworking.registerGlobalReceiver(Request.ID, (request, context) ->
                 players(context.player(), request.sequence(), null, true));
         ServerPlayNetworking.registerGlobalReceiver(Query.ID, (request, context) -> {
             switch (request.kind()) {
-                case "list" -> players(context.player(), request.sequence(), null, false);
+                case "list" -> players(context.player(), request.sequence(), request.target(), false);
                 case "detail" -> players(context.player(), request.sequence(), request.target(), true);
                 case "schedule" -> schedules(context.player(), request.sequence(), request.target(), true);
             }
@@ -215,8 +235,20 @@ public final class PlayerListNetwork {
             return;
         }
         try {
-            Response.sendRows(sequence, readPlayers(server, target, details),
-                    response -> ServerPlayNetworking.send(player, response));
+            if (details) {
+                Response.sendRows(sequence, readPlayers(server, target, true),
+                        response -> ServerPlayNetworking.send(player, response));
+                return;
+            }
+            // The list query's formerly unused target carries the last full roster digest.
+            Roster roster = ROSTERS.computeIfAbsent(server, key ->
+                    new Roster(GSON.toJson(readPlayers(key, null, false), ROWS.getType())));
+            if (roster.fingerprint().equals(target)) {
+                ServerPlayNetworking.send(player, new Response(sequence, "unchanged", target));
+            } else {
+                JsonParts.send(roster.json(), (status, data) ->
+                        ServerPlayNetworking.send(player, new Response(sequence, status, data)));
+            }
         } catch (RuntimeException exception) {
             OrgPlayerController.LOGGER.error("Could not read player manager records", exception);
             ServerPlayNetworking.send(player, new Response(sequence, "error", ""));
@@ -348,7 +380,7 @@ public final class PlayerListNetwork {
             ServerPlayerEntity online = server.getPlayerManager().getPlayer(name);
             rows.put(name.toLowerCase(Locale.ROOT),
                     new PlayerRow(name, online != null, true, online instanceof EntityPlayerMPFake,
-                            data != null && data.get("autologin").getAsBoolean(),
+                            ((com.ixce.orgplayercontroller.mixin.AutoLoginAccessor) (Object) saved).opc$isAutoLogin(),
                             saved.hasComment() ? saved.getComment() : "", saved.getGroups().stream()
                                     .filter(Objects::nonNull)
                                     .filter(group -> !group.isBlank())
@@ -390,6 +422,30 @@ public final class PlayerListNetwork {
         private static int coordinate(JsonObject saved, String axis) {
             return (int) Math.floor(saved.getAsJsonObject("pos").get(axis).getAsDouble());
         }
+    }
+
+    private static final Map<String, String> SINGLE_ACTIONS = Map.of(
+            "attack_once", "attack once", "use_once", "use once", "jump", "jump once",
+            "turn_left", "turn left", "turn_right", "turn right", "turn_back", "turn back",
+            "up", "look up", "down", "look down", "stop", "stop");
+
+    private static int singleAction(ServerCommandSource source, String name, String key) {
+        var player = source.getServer().getPlayerManager().getPlayer(name);
+        if (!(player instanceof EntityPlayerMPFake)) return 0;
+        var pack = ((ServerPlayerInterface) player).getActionPack();
+        switch (key) {
+            case "attack_once" -> pack.start(ActionType.ATTACK, Action.once());
+            case "use_once" -> pack.start(ActionType.USE, Action.once());
+            case "jump" -> pack.start(ActionType.JUMP, Action.once());
+            case "turn_left" -> pack.turn(-90, 0);
+            case "turn_right" -> pack.turn(90, 0);
+            case "turn_back" -> pack.turn(180, 0);
+            case "up" -> pack.look(Direction.UP);
+            case "down" -> pack.look(Direction.DOWN);
+            case "stop" -> pack.stopAll();
+            default -> { return 0; }
+        }
+        return 1;
     }
 
     private static final Map<String, String> TOGGLES = Map.of(

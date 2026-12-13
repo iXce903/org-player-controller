@@ -8,6 +8,15 @@ public final class JsonParts {
     private static final int MAX_TOTAL = 32 * 1024 * 1024;
     private final StringBuilder data = new StringBuilder();
 
+    public static String fingerprint(String json) {
+        try {
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(sha.digest(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
     static void send(String json, BiConsumer<String, String> sink) {
         if (json.length() > MAX_TOTAL) {
             sink.accept("too_large", "");

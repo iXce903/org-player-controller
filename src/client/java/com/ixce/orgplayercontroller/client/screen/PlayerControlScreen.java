@@ -43,9 +43,8 @@ final class PlayerControlScreen extends ControllerScreen {
                     suffix = "";
                 }
                 owner().sendCommand("opcToggle " + key + " " + target + suffix);
-            } else {
-                String command = legacyUnsneak(key) ? "unsneak" : path;
-                owner().sendCommand("player " + target + " " + command + suffix);
+            } else if (owner().canUseCommand("opcAction", key)) {
+                owner().sendCommand("opcAction " + key + " " + target);
             }
         }).dimensions(x, y, width, BUTTON_HEIGHT).build());
         actions.add(new Action(key, path, button));
@@ -93,26 +92,21 @@ final class PlayerControlScreen extends ControllerScreen {
         updateButtons();
     }
 
-    private boolean legacyUnsneak(String key) {
-        return key.equals("sneak") && player != null && player.control() != null && player.control().sneaking();
-    }
-
     private void updateButtons() {
         boolean online = player != null && player.online() && player.fake()
-                && owner().allPlayers.stream().anyMatch(row -> row.name().equalsIgnoreCase(name) && row.online() && row.fake());
+                && owner().onlineFake(name);
         boolean valid = !interval.getText().isEmpty() && Integer.parseInt(interval.getText()) > 0;
         var state = online ? player.control() : null;
         for (Action action : actions) {
             ButtonWidget button = action.button();
             boolean running = state != null && state.running(action.key());
             boolean toggle = owner().canUseCommand("opcToggle", action.key());
-            boolean stand = !toggle && legacyUnsneak(action.key());
-            String path = stand ? "unsneak" : action.path();
             button.setTooltip(null);
-            button.active = online && owner().permitted(button, ("player player " + path).split(" "))
+            button.active = online && owner().permitted(button, ("player player " + action.path()).split(" "))
+                    && (toggle || owner().permitted(button, "opcAction", action.key()))
                     && (valid || !action.path().endsWith(" interval") || running && toggle);
             if (running && button.active) {
-                button.setTooltip(Tooltip.of(ui(toggle || stand ? "control.cancel" : "control.legacy")));
+                button.setTooltip(Tooltip.of(ui("control.cancel")));
             }
             Text label = ui("control." + action.key());
             button.setMessage(running ? label.copy().withColor(0x55FFFF) : label);
@@ -121,7 +115,7 @@ final class PlayerControlScreen extends ControllerScreen {
 
     @Override
     public void close() {
-        this.client.setScreen(this.previous);
+        owner().returnTo(this.previous);
         this.owner().refreshPlayers();
     }
 

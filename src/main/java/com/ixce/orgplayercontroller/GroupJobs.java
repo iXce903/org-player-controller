@@ -43,7 +43,10 @@ final class GroupJobs {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             var queue = QUEUES.get(server);
             if (queue == null || queue.isEmpty()) return;
-            var job = queue.removeFirst();
+            // Waiting for verification must not consume another group's dispatch slot.
+            var job = ControllerLogic.nextReady(queue, candidate ->
+                    candidate.cursor < candidate.targets.size() || server.getTicks() - candidate.verifyAt >= 0);
+            if (job == null) return;
             try {
                 if (!job.step(server)) queue.addLast(job);
             } catch (RuntimeException e) {
@@ -110,7 +113,6 @@ final class GroupJobs {
             verifyAt = server.getTicks() + 100;
             return false;
         }
-        if (server.getTicks() - verifyAt < 0) return false;
         for (int i = 0; i < BUDGET && !submitted.isEmpty(); i++) {
             var online = server.getPlayerManager().getPlayer(submitted.removeLast());
             if (disconnect ? online == null : online instanceof EntityPlayerMPFake) confirmed++;

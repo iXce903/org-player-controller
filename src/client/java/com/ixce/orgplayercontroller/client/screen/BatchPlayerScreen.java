@@ -1,7 +1,7 @@
 package com.ixce.orgplayercontroller.client.screen;
 
 import com.mojang.brigadier.StringReader;
-import java.util.Locale;
+import com.ixce.orgplayercontroller.ControllerLogic;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
@@ -77,7 +77,10 @@ final class BatchPlayerScreen extends ControllerScreen {
         boolean numbersEntered = !this.start.getText().isEmpty() && !this.end.getText().isEmpty();
         boolean prefixValid = this.prefix.getText().chars()
                 .allMatch(c -> StringReader.isAllowedInUnquotedString((char) c));
-        boolean valid = prefixValid && numbersEntered && first > 0 && last > 0 && count <= MAX_BATCH_SIZE
+        var server = owner().game().getServer();
+        int limit = server != null && server.getServerPort() < 0 ? 40 : 16;
+        boolean fits = ControllerLogic.fitsName(prefix.getText(), Math.max(first, last), limit);
+        boolean valid = fits && prefixValid && numbersEntered && first > 0 && last > 0 && count <= MAX_BATCH_SIZE
                 && !this.prefix.getText().isEmpty();
         boolean canSpawn = this.owner().canUseBatchCommand("spawn");
         boolean canDrop = this.owner().canUseBatchCommand("drop");
@@ -93,6 +96,8 @@ final class BatchPlayerScreen extends ControllerScreen {
             this.preview = Text.translatable("gui.org-player-controller.batch.invalid_range", MAX_BATCH_NUMBER);
         } else if (numbersEntered && count > MAX_BATCH_SIZE) {
             this.preview = Text.translatable("gui.org-player-controller.batch.limit", MAX_BATCH_SIZE);
+        } else if (numbersEntered && !fits) {
+            preview = ui("batch.name_length", limit);
         } else if (valid) {
             String prefix = this.namePrefix();
             this.preview = Text.literal(prefix + Math.min(first, last) + " ~ " + prefix + Math.max(first, last));
@@ -133,16 +138,8 @@ final class BatchPlayerScreen extends ControllerScreen {
         }
         int first = this.number(this.start);
         int last = this.number(this.end);
-        String namePrefix = this.namePrefix().toLowerCase(Locale.ROOT);
-        for (int number = Math.min(first, last); number <= Math.max(first, last); number++) {
-            list.pendingBatchPlayers.add(namePrefix + number);
-        }
         list.sendCommand(this.command("spawn", first, last));
-        list.batchTotal = list.pendingBatchPlayers.size();
-        list.batchRefreshTicks = 1300;
-        list.batchInterval = 20;
-        list.batchCountdown = 20;
-        list.expandedGroups.add("");
+        list.trackBatch(new ControllerLogic.Batch(namePrefix(), first, last));
         this.close();
         receiveGameMessage(list, Text.translatable("gui.org-player-controller.batch.spawn_submitted"));
     }

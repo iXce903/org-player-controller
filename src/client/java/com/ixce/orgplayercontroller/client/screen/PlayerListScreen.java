@@ -62,8 +62,9 @@ public final class PlayerListScreen extends Screen {
     private Text message = Text.empty();
     int firstRow;
     int refreshTicks;
-    int batchRefreshTicks;
-    final Set<String> pendingBatchPlayers = new HashSet<>();
+    private final List<ControllerLogic.Batch> batches = new ArrayList<>();
+    private String rosterDigest = "";
+    private Map<String, Integer> playerIndex = Map.of();
     private int detailsRefreshTicks;
     private long feedbackExpiresAt;
     private final Deque<Text> operationMessages = new ArrayDeque<>();
@@ -73,15 +74,15 @@ public final class PlayerListScreen extends Screen {
     private String requestedName;
     private int listAge = 200;
     private int retryDelay = 20;
-    int batchInterval = 20;
-    int batchTotal;
+    private int batchInterval = 20;
     private int feedbackTicks;
-    int batchCountdown;
+    private int batchCountdown;
     private boolean initialized;
     private String renameFrom;
     private String renameTo;
 
     private static PlayerListScreen ownerOf(Screen screen) {
+        if (screen instanceof ControllerConfirmation confirmation) return confirmation.owner();
         if (screen instanceof PlayerListScreen list) return list;
         return screen instanceof ControllerScreen child ? child.owner() : null;
     }
@@ -337,7 +338,7 @@ public final class PlayerListScreen extends Screen {
             return;
         }
         listAge = 0;
-        if (!roster.send("list", "")) {
+        if (!roster.send("list", rosterDigest)) {
             setListError("unsupported");
         } else if (allPlayers.isEmpty()) {
             message = Text.translatable("screen.org-player-controller.list.loading");
@@ -357,7 +358,7 @@ public final class PlayerListScreen extends Screen {
     }
 
     private void setListError(String status) {
-        this.allPlayers = List.of();
+        replaceRoster(List.of());
         this.message = Text.translatable("screen.org-player-controller.list." + status);
         this.filterPlayers(false);
     }
@@ -365,21 +366,35 @@ public final class PlayerListScreen extends Screen {
     public static void receivePlayers(Screen screen, PlayerListNetwork.Response response) {
         PlayerListScreen list = ownerOf(screen);
         if (list == null) return;
+        if (screen instanceof ControllerConfirmation confirmation) screen = confirmation.origin;
         boolean single = list.detail.accepts(response.sequence());
         ClientRequests request = single ? list.detail : list.roster;
         if (!request.accepts(response.sequence())) return;
         List<PlayerRow> snapshot;
+        String digest = "";
         try {
-            String json = request.read(response.status(), response.json());
-            if (json == null) return;
-            snapshot = List.copyOf(PlayerListNetwork.Response.decodeRows(json));
+            if (!single && response.status().equals("unchanged")) {
+                request.read("ok", "");
+                if (list.rosterDigest.isEmpty() || !list.rosterDigest.equals(response.json())) {
+                    list.refreshTicks = 1;
+                    return;
+                }
+                snapshot = list.allPlayers;
+                digest = list.rosterDigest;
+            } else {
+                String json = request.read(response.status(), response.json());
+                if (json == null) return;
+                snapshot = List.copyOf(PlayerListNetwork.Response.decodeRows(json));
+                if (!single) digest = com.ixce.orgplayercontroller.JsonParts.fingerprint(json);
+            }
         } catch (RuntimeException e) {
             String status = switch (response.status()) {
                 case "denied", "too_large" -> response.status();
                 default -> "error";
             };
             if (!single || status.equals("denied")) list.setListError(status);
-            list.updateChild(screen, List.of());
+            if (single && !list.requestedName.equalsIgnoreCase(list.activeName(screen)) && !status.equals("denied")) return;
+            list.requestFailed(screen, status);
             list.detailsRefreshTicks = list.retryDelay = Math.min(400, list.retryDelay * 2);
             return;
         }
@@ -390,24 +405,16 @@ public final class PlayerListScreen extends Screen {
             return;
         }
         boolean changed = !list.allPlayers.equals(snapshot);
-        list.allPlayers = snapshot;
-        if (list.batchRefreshTicks > 0) {
-            int before = list.pendingBatchPlayers.size();
-            for (PlayerRow player : snapshot) {
-                if (player.online() && player.fake()) {
-                    list.pendingBatchPlayers.remove(player.name().toLowerCase(Locale.ROOT));
-                }
-            }
-            if (before != list.pendingBatchPlayers.size()) {
-                list.batchInterval = 20;
-                list.batchCountdown = 20;
+        if (changed) list.replaceRoster(snapshot);
+        list.rosterDigest = digest;
+        list.batches.removeIf(batch -> {
+            if (batch.observe(list::onlineFake)) {
+                list.batchInterval = list.batchCountdown = 20;
                 list.feedback(Text.translatable("gui.org-player-controller.batch.progress",
-                        list.batchTotal - list.pendingBatchPlayers.size(), list.batchTotal));
+                        batch.label, batch.total - batch.remaining(), batch.total));
             }
-            if (list.pendingBatchPlayers.isEmpty()) {
-                list.batchRefreshTicks = 0;
-            }
-        }
+            return batch.remaining() == 0;
+        });
         list.message = Text.translatable("screen.org-player-controller.list.empty");
         if (changed) list.filterPlayers(false);
         if (screen == list && list.targetPlayerName != null) {
@@ -432,25 +439,53 @@ public final class PlayerListScreen extends Screen {
         }
     }
 
+    private void replaceRoster(List<PlayerRow> snapshot) {
+        rosterDigest = "";
+        allPlayers = snapshot;
+        playerIndex = ControllerLogic.index(snapshot);
+    }
+
+    boolean onlineFake(String name) {
+        Integer index = playerIndex.get(name.toLowerCase(Locale.ROOT));
+        return index != null && allPlayers.get(index).online() && allPlayers.get(index).fake();
+    }
+
+    void trackBatch(ControllerLogic.Batch batch) {
+        batches.add(batch);
+        batchInterval = batchCountdown = 20;
+        expandedGroups.add("");
+    }
+
+    void returnTo(Screen previous) {
+        PlayerDetailsScreen details = previous == this ? selectedDetails
+                : previous instanceof PlayerDetailsScreen page ? page : null;
+        if (details != null) details.awaitRefresh();
+        this.client.setScreen(previous);
+        if (details != null) fetchDetail(details.targetName());
+    }
+
+    private void requestFailed(Screen screen, String status) {
+        if (screen == this && isSplit() && selectedDetails != null) selectedDetails.failed(status);
+        else if (screen instanceof PlayerDetailsScreen details) details.failed(status);
+        else {
+            updateChild(screen, List.of());
+            feedback(Text.translatable("screen.org-player-controller.list." + status));
+        }
+    }
+
     private void mergeDetail(Screen screen, List<PlayerRow> rows) {
         PlayerRow current = rows.stream().filter(row -> row.name().equalsIgnoreCase(requestedName))
                 .findFirst().orElse(null);
-        int index = -1;
-        for (int i = 0; i < allPlayers.size(); i++) {
-            if (allPlayers.get(i).name().equalsIgnoreCase(requestedName)) {
-                index = i;
-                break;
-            }
-        }
+        int index = playerIndex.getOrDefault(requestedName.toLowerCase(Locale.ROOT), -1);
         PlayerRow old = index < 0 ? null : allPlayers.get(index);
         if (old == null ? current != null : current == null || old.online() != current.online()
-                || old.fake() != current.fake() || old.saved() != current.saved()
+                || old.fake() != current.fake() || old.saved() != current.saved() || old.autoLogin() != current.autoLogin()
                 || !old.comment().equals(current.comment()) || !old.groups().equals(current.groups())) {
             List<PlayerRow> merged = new ArrayList<>(allPlayers);
             if (current == null) merged.remove(index);
             else if (index < 0) merged.add(current);
             else merged.set(index, current);
-            allPlayers = List.copyOf(merged);
+            replaceRoster(List.copyOf(merged));
             filterPlayers(false);
         }
         updateChild(screen, current == null ? List.of() : List.of(current));
@@ -657,7 +692,7 @@ public final class PlayerListScreen extends Screen {
 
     void confirmRemove(PlayerDetailsScreen details, PlayerRow player) {
         this.showConfirmation(confirmed -> {
-            this.client.setScreen(this.selectedDetails == details ? this : details);
+            returnTo(this.selectedDetails == details ? this : details);
             if (confirmed) {
                 this.sendCommand("playerManager remove " + StringArgumentType.escapeIfRequired(player.name()));
             }
@@ -666,23 +701,35 @@ public final class PlayerListScreen extends Screen {
     }
 
     void showConfirmation(BooleanConsumer action, Text title, Text message) {
-        this.client.setScreen(new ConfirmScreen(action, title, message) {
-            @Override
-            protected void addButtons(DirectionalLayoutWidget buttons) {
-                super.addButtons(buttons);
-                buttons.forEachChild(button -> button.setHeight(BUTTON_HEIGHT));
-            }
-            @Override
-            public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
-                super.renderBackground(context, mouseX, mouseY, delta);
-                int left = this.layout.getX() - PANEL_PADDING;
-                int top = this.layout.getY() - PANEL_PADDING;
-                int right = this.layout.getX() + this.layout.getWidth() + PANEL_PADDING;
-                int bottom = this.layout.getY() + this.layout.getHeight() + PANEL_PADDING;
-                drawFrame(context, left, top - FRAME_MARGIN, right, bottom);
-                drawInset(context, left, top, right, bottom);
-            }
-        });
+        this.client.setScreen(new ControllerConfirmation(action, title, message));
+    }
+
+    private final class ControllerConfirmation extends ConfirmScreen {
+        private final Screen origin;
+
+        ControllerConfirmation(BooleanConsumer action, Text title, Text message) {
+            super(action, title, message);
+            origin = PlayerListScreen.this.client.currentScreen;
+        }
+
+        PlayerListScreen owner() { return PlayerListScreen.this; }
+
+        @Override
+        protected void addButtons(DirectionalLayoutWidget buttons) {
+            super.addButtons(buttons);
+            buttons.forEachChild(button -> button.setHeight(BUTTON_HEIGHT));
+        }
+        @Override
+        public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.renderBackground(context, mouseX, mouseY, delta);
+            int left = this.layout.getX() - PANEL_PADDING;
+            int top = this.layout.getY() - PANEL_PADDING;
+            int right = this.layout.getX() + this.layout.getWidth() + PANEL_PADDING;
+            int bottom = this.layout.getY() + this.layout.getHeight() + PANEL_PADDING;
+            drawFrame(context, left, top - FRAME_MARGIN, right, bottom);
+            drawInset(context, left, top, right, bottom);
+        }
+
     }
 
     void sendCommand(String command) {
@@ -692,7 +739,7 @@ public final class PlayerListScreen extends Screen {
                 this.operationMessages.clear();
             }
             this.feedbackTicks = 80;
-            if (command.startsWith("opcToggle ")) {
+            if (command.startsWith("opcToggle ") || command.startsWith("opcAction ")) {
                 detailsRefreshTicks = 1;
             } else if (!command.startsWith("playerManager schedule ") && !command.startsWith("player ")) {
                 this.refreshTicks = 5;
@@ -734,10 +781,10 @@ public final class PlayerListScreen extends Screen {
         String name = activeName(screen);
         if (roster.tickTimeout()) {
             setListError("error");
-            updateChild(screen, List.of());
+            requestFailed(screen, "error");
         }
         if (detail.tickTimeout()) {
-            if (requestedName.equalsIgnoreCase(name)) updateChild(screen, List.of());
+            if (requestedName.equalsIgnoreCase(name)) requestFailed(screen, "error");
             detailsRefreshTicks = retryDelay = Math.min(400, retryDelay * 2);
         }
         if (feedbackTicks > 0) feedbackTicks--;
@@ -747,11 +794,12 @@ public final class PlayerListScreen extends Screen {
                 || screen instanceof GroupBrowserScreen || screen instanceof GroupPickerScreen))) {
             refreshPlayers();
         }
-        if (batchRefreshTicks > 0 && --batchRefreshTicks == 0) {
-            feedback(Text.translatable("gui.org-player-controller.batch.timeout", pendingBatchPlayers.size()));
-            pendingBatchPlayers.clear();
-        }
-        if (batchRefreshTicks > 0 && --batchCountdown <= 0 && !roster.busy()) {
+        batches.removeIf(batch -> {
+            if (!batch.expired()) return false;
+            feedback(Text.translatable("gui.org-player-controller.batch.timeout", batch.label, batch.remaining()));
+            return true;
+        });
+        if (!batches.isEmpty() && --batchCountdown <= 0 && !roster.busy()) {
             refreshPlayers();
             batchCountdown = batchInterval;
             batchInterval = Math.min(200, batchInterval * 2);

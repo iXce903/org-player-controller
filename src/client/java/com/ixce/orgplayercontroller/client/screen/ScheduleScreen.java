@@ -265,7 +265,7 @@ final class ScheduleScreen extends ControllerScreen {
 
     @Override
     public void close() {
-        this.client.setScreen(this.previous);
+        owner().returnTo(this.previous);
     }
 
     @Override

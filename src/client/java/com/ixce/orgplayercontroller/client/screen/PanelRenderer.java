@@ -11,6 +11,24 @@ final class PanelRenderer {
     static final int BUTTON_HEIGHT = 16;
     static final int BUTTON_ROW_STEP = BUTTON_HEIGHT + 4;
     static final int PANEL_PADDING = FRAME_MARGIN + 3;
+    static final int ONLINE = 0xFF55FF55;
+    static final int MUTED = 0xFFAAAAAA;
+    static final int ACCENT = 0xFF55FFFF;
+    static final int ERROR = 0xFFFF5555;
+    static final int WARNING = 0xFFFFAA00;
+
+    static Text ui(String key, Object... args) {
+        return Text.translatable("gui.org-player-controller." + key, args);
+    }
+
+    static String shorten(TextRenderer renderer, String value, int width) {
+        if (renderer.getWidth(value) <= width) return value;
+        int available = width - renderer.getWidth("…");
+        if (available < 0) return "";
+        String tail = renderer.trimToWidth(value, available / 3, true);
+        return renderer.trimToWidth(value, available - renderer.getWidth(tail)) + "…" + tail;
+    }
+
     static void drawFrame(DrawContext context, int bodyLeft, int top, int bodyRight, int bodyBottom) {
         int left = bodyLeft - FRAME_MARGIN;
         int right = bodyRight + FRAME_MARGIN;

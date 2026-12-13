@@ -66,21 +66,22 @@ final class PlayerDetailsScreen extends ControllerScreen {
             } else {
                 owner().sendCommand("playerManager save " + this.nameArgument);
             }
-        }).dimensions(left + 178, top + 40, 80, BUTTON_HEIGHT).build();
+        }).dimensions(left + 2, top + footerOffset(), 96, BUTTON_HEIGHT).build();
+        if (player.saved()) recordButton.setMessage(ui("remove").copy().withColor(0xFF5555));
         recordButton.active = owner().permitted(recordButton, "playerManager", player.saved() ? "remove" : "save");
         addWidget.accept(recordButton);
         ButtonWidget schedule = ButtonWidget.builder(Text.translatable("gui.org-player-controller.schedule.open"),
                 button -> {
                     var client = owner().game();
                     client.setScreen(new ScheduleScreen(owner(), client.currentScreen, this.player));
-                }).dimensions(left + 90, top + 40, 80, BUTTON_HEIGHT).build();
+                }).dimensions(left + 178, top + 40, 80, BUTTON_HEIGHT).build();
         schedule.active = owner().permitted(schedule, "playerManager", "schedule", "list");
         addWidget.accept(schedule);
         ButtonWidget control = ButtonWidget.builder(Text.translatable("gui.org-player-controller.control.open"),
                 button -> {
                     var client = owner().game();
                     client.setScreen(new PlayerControlScreen(owner(), client.currentScreen, this.player));
-                }).dimensions(left + 2, top + (this.player.saved() ? 80 : 60), 80, BUTTON_HEIGHT).build();
+                }).dimensions(left + 90, top + 40, 80, BUTTON_HEIGHT).build();
         control.active = player.online() && player.fake() && owner().permitted(control, "player", "player");
         addWidget.accept(control);
 
@@ -93,7 +94,7 @@ final class PlayerDetailsScreen extends ControllerScreen {
         ButtonWidget auto = ButtonWidget.builder(autoLoginLabel, button ->
                 owner().sendCommand("playerManager autologin " + this.nameArgument
                         + " " + !this.player.autoLogin())
-        ).dimensions(left + 90, top + 60, 80, BUTTON_HEIGHT).build();
+        ).dimensions(left + 2, top + 60, 80, BUTTON_HEIGHT).build();
         auto.active = owner().permitted(auto, "playerManager", "autologin");
         addWidget.accept(auto);
 
@@ -101,25 +102,25 @@ final class PlayerDetailsScreen extends ControllerScreen {
                 button -> {
                     var client = owner().game();
                     client.setScreen(new ModifyScreen(owner(), client.currentScreen, this.player));
-                }).dimensions(left + 178, top + 60, 80, BUTTON_HEIGHT).build();
+                }).dimensions(left + 90, top + 60, 80, BUTTON_HEIGHT).build();
         modify.active = owner().permitted(modify, "playerManager", "modify", "startup");
         addWidget.accept(modify);
 
         ButtonWidget updateRecord = ButtonWidget.builder(Text.translatable("gui.org-player-controller.resave"),
                 button -> owner().sendCommand("playerManager modify resave " + this.nameArgument)
-        ).dimensions(left + 2, top + 60, 80, BUTTON_HEIGHT).build();
+        ).dimensions(left + 178, top + 60, 80, BUTTON_HEIGHT).build();
         updateRecord.active = player.online() && player.fake() && owner().permitted(updateRecord, "playerManager", "modify", "resave");
         addWidget.accept(updateRecord);
 
         Text commentLabel = Text.translatable("gui.org-player-controller.comment");
         TextFieldWidget comment = new TextFieldWidget(renderer,
-                left + 2, top + 100, 124, 16, commentLabel);
+                left + 2, top + 110, 168, BUTTON_HEIGHT, commentLabel);
         addWidget.accept(comment);
         comment.setMaxLength(Math.max(PacketByteBuf.DEFAULT_MAX_STRING_LENGTH, this.player.comment().length()));
         comment.setPlaceholder(commentLabel.copy().withColor(0xAAAAAA));
         ButtonWidget saveComment = ButtonWidget.builder(Text.translatable("gui.org-player-controller.save_comment"),
                 button -> owner().sendCommand(this.commentCommand(comment.getText())))
-                .dimensions(left + 134, top + 100, 124, BUTTON_HEIGHT).build();
+                .dimensions(left + 178, top + 110, 80, BUTTON_HEIGHT).build();
         addWidget.accept(saveComment);
         boolean canComment = owner().permitted(saveComment, "playerManager", "modify", "comment");
         comment.setEditable(canComment);
@@ -134,7 +135,7 @@ final class PlayerDetailsScreen extends ControllerScreen {
             var client = this.owner().game();
             client.setScreen(new GroupPickerScreen(owner(), client.currentScreen, this.player));
             this.owner().refreshPlayers();
-        }).dimensions(left + 134, top + 120, 124, BUTTON_HEIGHT).build();
+        }).dimensions(left + 178, top + 90, 80, BUTTON_HEIGHT).build();
         changeGroup.active = this.owner().canUseCommand("opcGroup", "set") || this.owner().permitted(changeGroup, "opcGroup", "clear");
         addWidget.accept(changeGroup);
 
@@ -145,13 +146,21 @@ final class PlayerDetailsScreen extends ControllerScreen {
         return "playerManager modify comment " + this.nameArgument + (value.isEmpty() ? "" : " " + quote(value));
     }
 
+    private int footerOffset() {
+        if (owner().selectedDetails == this && owner().isSplit()) return 179;
+        return player.saved() && !playerMissing && !player.occupied() && !loading ? 140 : 60;
+    }
+
     private void addBackButton(Consumer<ClickableWidget> addWidget,
                                int left, int top) {
-        if (owner().selectedDetails == this && owner().isSplit()) {
-            return;
-        }
         addWidget.accept(ButtonWidget.builder(Text.translatable("gui.back"),
-                button -> this.close()).dimensions(left + 134, top + (this.player.saved() && !this.playerMissing && !player.occupied() && !loading ? 140 : 60), 124, BUTTON_HEIGHT).build());
+                button -> {
+                    if (owner().selectedDetails == this && owner().isSplit()) {
+                        owner().selectedDetails = null;
+                        clearRememberedPlayer();
+                        owner().rebuild();
+                    } else close();
+                }).dimensions(left + 178, top + footerOffset(), 80, BUTTON_HEIGHT).build());
     }
 
     void updatePlayer(List<PlayerRow> snapshot) {
@@ -199,7 +208,7 @@ final class PlayerDetailsScreen extends ControllerScreen {
     }
 
     private int panelHeight() {
-        if (this.playerMissing || !this.player.saved()) {
+        if (this.playerMissing || !this.player.saved() || loading || player.occupied()) {
             return HEADER_EXTRA_HEIGHT + 60 + BUTTON_HEIGHT + PANEL_PADDING;
         }
         return HEADER_EXTRA_HEIGHT + 140 + BUTTON_HEIGHT + PANEL_PADDING;
@@ -241,12 +250,12 @@ final class PlayerDetailsScreen extends ControllerScreen {
                 : loading ? Text.translatable("screen.org-player-controller.list.loading")
                 : filterLabel(this.player.online() ? Filter.ONLINE : Filter.OFFLINE);
         int statusWidth = renderer.getWidth(status) + 6;
-        String name = renderer.trimToWidth(this.title.getString(), Math.max(0, titleWidth - statusWidth));
+        String name = shorten(renderer, this.title.getString(), Math.max(0, titleWidth - statusWidth));
         context.drawText(renderer, name, left + 34, top + 8, 0xFFFFFFFF, true);
         int statusOffset = renderer.getWidth(name) + 6;
         context.drawText(renderer, renderer.trimToWidth(status.getString(), Math.max(0, titleWidth - statusOffset)),
                 left + 34 + statusOffset, top + 8,
-                !this.playerMissing && this.player.online() ? 0xFF77E354 : 0xFFDDDDDD, true);
+                playerMissing || player.occupied() ? WARNING : loading || !player.online() ? MUTED : ONLINE, true);
 
         int x = left + 34;
         int right = left + 257;
@@ -266,32 +275,42 @@ final class PlayerDetailsScreen extends ControllerScreen {
         }
         var control = this.player.control();
         boolean showControl = !this.playerMissing && this.player.online() && control != null;
+        Text saved = ui(player.saved() ? "saved" : "unsaved");
+        int savedX = left + 257 - renderer.getWidth(saved);
+        if (!playerMissing && !loading && !player.occupied()) {
+            context.drawText(renderer, saved, savedX, top + 32, player.saved() ? ACCENT : MUTED, false);
+        }
         if (showControl) {
             List<String> labels = new ArrayList<>();
             if (control.attackInterval() > 0) {
-                labels.add(Text.translatable(control.attackInterval() == 1
+                labels.add(Text.translatable(control.running("attack")
                         ? "gui.org-player-controller.control.attack"
                         : "gui.org-player-controller.control.attack_ticks", control.attackInterval()).getString());
             }
             if (control.useInterval() > 0) {
-                labels.add(Text.translatable(control.useInterval() == 1
+                labels.add(Text.translatable(control.running("use")
                         ? "gui.org-player-controller.control.use"
                         : "gui.org-player-controller.control.use_ticks", control.useInterval()).getString());
             }
             if (control.sneaking()) {
                 labels.add(Text.translatable("gui.org-player-controller.control.sneak").getString());
             }
+            if (control.forward() != 0) labels.add(ui(control.forward() > 0 ? "control.forward" : "control.backward").getString());
+            if (control.strafe() != 0) labels.add(ui(control.strafe() > 0 ? "control.left" : "control.right").getString());
             String action = labels.isEmpty() ? Text.translatable("gui.org-player-controller.control.idle").getString()
                     : String.join(" · ", labels);
-            context.drawText(renderer, renderer.trimToWidth(action, left + 257 - x),
+            context.drawText(renderer, shorten(renderer, action, savedX - x - 4),
                     x, top + 32, 0xFFDDDDDD, false);
         }
-        if (this.player.saved() && !this.playerMissing) {
+        if (this.player.saved() && !this.playerMissing && !player.occupied() && !loading) {
+            context.fill(left + 2, top + 89, left + 258, top + 90, 0xFF696969);
+            int divider = top + HEADER_EXTRA_HEIGHT + footerOffset() - 6;
+            context.fill(left + 2, divider, left + 258, divider + 1, 0xFF696969);
             Text groupLabel = this.player.groups().isEmpty()
                     ? Text.translatable("gui.org-player-controller.no_groups")
                     : Text.translatable("gui.org-player-controller.groups", String.join(", ", this.player.groups()));
-            context.drawText(renderer, renderer.trimToWidth(groupLabel.getString(), 124),
-                    left + 2, top + 124 + HEADER_EXTRA_HEIGHT, 0xFFDDDDDD, true);
+            context.drawText(renderer, shorten(renderer, groupLabel.getString(), 168),
+                    left + 2, top + 94 + HEADER_EXTRA_HEIGHT, 0xFFDDDDDD, true);
         }
     }
 }

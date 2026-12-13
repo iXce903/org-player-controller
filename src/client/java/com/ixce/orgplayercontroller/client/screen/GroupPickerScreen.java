@@ -58,7 +58,7 @@ final class GroupPickerScreen extends ControllerScreen {
         for (int index = start; index < Math.min(start + VISIBLE_ROWS, this.groups.size()); index++) {
             String group = this.groups.get(index);
             ButtonWidget choice = this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal(this.textRenderer.trimToWidth(group, 246)), button -> this.setGroup(group))
+                    Text.literal(shorten(textRenderer, group, 246)).withColor(currentGroups.contains(group) ? 0x55FFFF : 0xFFFFFF), button -> this.setGroup(group))
                     .dimensions(left, top + 22 + (index - start) * BUTTON_ROW_STEP, 252, BUTTON_HEIGHT).build());
             choice.setTooltip(Tooltip.of(Text.literal(group)));
             choice.active = canSet && !this.currentGroups.equals(List.of(group));

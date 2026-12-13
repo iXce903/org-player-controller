@@ -36,8 +36,8 @@ import static com.ixce.orgplayercontroller.client.screen.PanelRenderer.*;
 
 public final class PlayerListScreen extends Screen {
 
-    private static final int NARROW_ROW_TOP = 65;
-    private static final int SPLIT_ROW_TOP = 46;
+    private static final int NARROW_ROW_TOP = 85;
+    private static final int SPLIT_ROW_TOP = 66;
     static final int MAX_BATCH_SIZE = 256;
     // Org increments the suffix after processing the last number.
     static final int MAX_BATCH_NUMBER = Integer.MAX_VALUE - 1;
@@ -48,11 +48,13 @@ public final class PlayerListScreen extends Screen {
         ALL, ONLINE, OFFLINE, UNGROUPED
     }
 
+    private ControllerLogic.Sort sort = ControllerLogic.Sort.DEFAULT;
+    private ButtonWidget backPage, nextPage;
     private Filter statusFilter = Filter.ALL;
     String selectedGroupFilter;
     String search = "";
     List<PlayerRow> allPlayers = List.of();
-    private record GroupRow(String group, PlayerRow player) {}
+    private record GroupRow(String group, PlayerRow player, String count) {}
 
     private List<GroupRow> groupRows = List.of();
     final Set<String> expandedGroups = new HashSet<>();
@@ -101,7 +103,19 @@ public final class PlayerListScreen extends Screen {
 
     void feedback(Text message) {
         if (operationMessages.size() == 3) operationMessages.removeFirst();
-        operationMessages.addLast(message.copy());
+        Text copy = message.copy();
+        if (message.getContent() instanceof TranslatableTextContent text && message.getStyle().getColor() == null) {
+            String key = text.getKey();
+            boolean partial = key.endsWith("group_done") && text.getArgs().length > 2
+                    && text.getArgs()[2] instanceof Number skipped && skipped.intValue() > 0;
+            int color = key.matches(".*(fail|failed|denied|invalid|missing|aborted|error|blank|already_joined|busy|condition|rule.disable)$") ? ERROR
+                    : partial || key.endsWith("timeout") || key.endsWith("no_targets") ? WARNING
+                    : key.endsWith("success") || key.endsWith("group_done")
+                    || key.matches("carpet[.]commands[.]playerManager[.]schedule[.](login|logout|relogin)([.](modify|cancel|set_interval))?")
+                    ? ONLINE : ACCENT;
+            copy = message.copy().withColor(color & 0xFFFFFF);
+        }
+        operationMessages.addLast(copy);
         feedbackExpiresAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
     }
 
@@ -121,7 +135,8 @@ public final class PlayerListScreen extends Screen {
     }
 
     void drawOperationMessages(DrawContext context, TextRenderer renderer, int width, int bottom) {
-        if (System.nanoTime() - this.feedbackExpiresAt >= 0) {
+        long remaining = feedbackExpiresAt - System.nanoTime();
+        if (remaining <= 0) {
             this.operationMessages.clear();
         }
         if (this.operationMessages.isEmpty()) {
@@ -133,12 +148,25 @@ public final class PlayerListScreen extends Screen {
             lines.addAll(renderer.wrapLines(message, panelWidth - 12));
         }
         int lineHeight = renderer.fontHeight + 2;
-        int y = bottom - Math.min(lines.size(), 3) * lineHeight - 8;
+        int controlsBottom = 0;
+        if (client.currentScreen != null) {
+            for (var child : client.currentScreen.children()) {
+                if (child instanceof net.minecraft.client.gui.widget.ClickableWidget widget && widget.visible) {
+                    controlsBottom = Math.max(controlsBottom, widget.getY() + widget.getHeight());
+                }
+            }
+        }
+        int available = bottom - controlsBottom;
+        int padding = available < lineHeight + 8 ? 2 : 4;
+        int visible = Math.clamp((available - 2 * padding) / lineHeight, 1, 3);
+        int y = bottom - Math.min(lines.size(), visible) * lineHeight - 2 * padding;
         int x = (width - panelWidth) / 2;
-        context.fill(x, y, x + panelWidth, bottom, 0xEE18181B);
-        y += 4;
-        for (int index = Math.max(0, lines.size() - 3); index < lines.size(); index++) {
-            context.drawText(renderer, lines.get(index), x + 6, y, 0xFFFFFFFF, true);
+        int alpha = (int) Math.min(255, remaining * 255 / 600_000_000L);
+        if (alpha < 5) return;
+        context.fill(x, y, x + panelWidth, bottom, ((alpha * 238 / 255) << 24) | 0x18181B);
+        y += padding;
+        for (int index = Math.max(0, lines.size() - visible); index < lines.size(); index++) {
+            context.drawText(renderer, lines.get(index), x + 6, y, (alpha << 24) | 0xFFFFFF, true);
             y += lineHeight;
         }
     }
@@ -244,10 +272,13 @@ public final class PlayerListScreen extends Screen {
             int width = buttonWidth + (statusButtons.size() < extraPixels ? 1 : 0);
             ButtonWidget button = this.addDrawableChild(ButtonWidget.builder(filterLabel(filter), selected -> {
                 this.statusFilter = filter;
-                statusButtons.forEach(other -> other.active = other != selected);
+                for (int i = 0; i < statusButtons.size(); i++) {
+                    statusButtons.get(i).setMessage(statusLabel(Filter.values()[i]));
+                }
                 this.filterPlayers();
             }).dimensions(filterX, filterTop, width, BUTTON_HEIGHT).build());
-            button.active = filter != this.statusFilter;
+            button.setMessage(statusLabel(filter));
+            button.setTooltip(Tooltip.of(filterLabel(filter)));
             statusButtons.add(button);
             filterX += width + buttonGap;
         }
@@ -255,6 +286,17 @@ public final class PlayerListScreen extends Screen {
                 button -> this.client.setScreen(new GroupBrowserScreen(this))
         ).dimensions(filterX, filterTop, buttonWidth, BUTTON_HEIGHT).build());
 
+        int pagerY = filterTop + BUTTON_ROW_STEP;
+        this.addDrawableChild(ButtonWidget.builder(sortLabel(), button -> {
+            var modes = ControllerLogic.Sort.values();
+            sort = modes[(sort.ordinal() + 1) % modes.length];
+            button.setMessage(sortLabel());
+            filterPlayers();
+        }).dimensions(controlLeft, pagerY, controlWidth - 68, BUTTON_HEIGHT).build());
+        backPage = addDrawableChild(ButtonWidget.builder(Text.literal("<"), b -> movePage(-1))
+                .dimensions(controlRight - 65, pagerY, 15, BUTTON_HEIGHT).build());
+        nextPage = addDrawableChild(ButtonWidget.builder(Text.literal(">"), b -> movePage(1))
+                .dimensions(controlRight - 15, pagerY, 15, BUTTON_HEIGHT).build());
         this.detailsButtons.clear();
         for (int row = 0; row < this.rowsPerPage(); row++) {
             int visibleRow = row;
@@ -440,20 +482,33 @@ public final class PlayerListScreen extends Screen {
         return Text.translatable("gui.org-player-controller.filter." + filter.name().toLowerCase(Locale.ROOT));
     }
 
+    private Text sortLabel() {
+        return ui("sort." + sort.name().toLowerCase(Locale.ROOT));
+    }
+
+    private Text statusLabel(Filter filter) {
+        return filterLabel(filter).copy().withColor(filter == statusFilter ? 0x55FFFF : 0xFFFFFF);
+    }
+
+    private void movePage(int delta) {
+        firstRow = Math.clamp(firstRow + delta * rowsPerPage(), 0, maxFirstRow());
+        updateRowButtons();
+    }
+
     private void filterPlayers() {
         this.filterPlayers(true);
     }
 
     private void filterPlayers(boolean resetScroll) {
         Boolean online = statusFilter == Filter.ALL ? null : statusFilter == Filter.ONLINE;
-        players = ControllerLogic.players(allPlayers, online, selectedGroupFilter, search, groupLabel(""));
+        players = sort.apply(ControllerLogic.players(allPlayers, online, selectedGroupFilter, search, groupLabel("")));
         if (isSplit()) this.rebuildGroupRows();
-        this.firstRow = resetScroll ? 0 : Math.min(this.firstRow, this.maxFirstRow());
+        this.firstRow = resetScroll ? 0 : Math.min(this.firstRow / rowsPerPage() * rowsPerPage(), this.maxFirstRow());
         this.updateRowButtons();
     }
 
     private int rowsPerPage() {
-        return this.isSplit() ? 7 : VISIBLE_ROWS;
+        return this.isSplit() ? 6 : 5;
     }
 
     private int listActionTop(int top) {
@@ -464,14 +519,6 @@ public final class PlayerListScreen extends Screen {
         return name.isEmpty() ? filterLabel(Filter.UNGROUPED).getString() : name;
     }
 
-    private static String trimPlayerName(TextRenderer renderer, String name, int width) {
-        if (renderer.getWidth(name) <= width) {
-            return name;
-        }
-        String tail = "…" + renderer.trimToWidth(name, width / 3, true);
-        return renderer.trimToWidth(name, width - renderer.getWidth(tail)) + tail;
-    }
-
     private final class GroupListButton extends ButtonWidget {
         private final int row;
 
@@ -479,7 +526,7 @@ public final class PlayerListScreen extends Screen {
         public boolean isSelected() {
             int index = PlayerListScreen.this.firstRow + this.row;
             if (index < PlayerListScreen.this.groupRows.size() && PlayerListScreen.this.groupRows.get(index).player() == null) {
-                return this.isHovered();
+                return this.isHovered() || (this.isFocused() && client.getNavigationType().isKeyboard());
             }
             return super.isSelected();
         }
@@ -498,9 +545,11 @@ public final class PlayerListScreen extends Screen {
                 super.renderWidget(context, mouseX, mouseY, delta);
                 return;
             }
-            int background = this.isHovered() ? 0xFF4D4C60 : 0xFF303036;
+            boolean selected = selectedDetails != null && selectedDetails.player.name().equalsIgnoreCase(entry.player().name());
+            int background = this.isHovered() ? 0xFF4D4C60 : selected ? 0xFF225563 : 0xFF303036;
             context.fill(this.getX(), this.getY(), this.getX() + this.getWidth(), this.getY() + this.getHeight(), background);
-            if (this.isHovered()) {
+            if (selected) context.fill(getX(), getY(), getX() + 2, getY() + getHeight(), ACCENT);
+            if (this.isHovered() || (this.isFocused() && client.getNavigationType().isKeyboard())) {
                 context.drawBorder(this.getX(), this.getY(), this.getWidth(), this.getHeight(), 0xFFFFFFFF);
             } else {
                 int bottom = this.getY() + this.getHeight();
@@ -517,8 +566,10 @@ public final class PlayerListScreen extends Screen {
             PlayerRow player = entry.player();
             if (player == null) {
                 String arrow = PlayerListScreen.this.expandedGroups.contains(entry.group()) ? "▼" : "▶";
-                context.drawTextWithShadow(renderer, renderer.trimToWidth(groupLabel(entry.group()), this.getWidth() - 24),
+                int countX = left + getWidth() - 18 - renderer.getWidth(entry.count());
+                context.drawTextWithShadow(renderer, shorten(renderer, groupLabel(entry.group()), countX - left - 8),
                         left + 5, y, color);
+                context.drawTextWithShadow(renderer, entry.count(), countX, y, 0xFFDDDDDD);
                 context.drawTextWithShadow(renderer, arrow, left + this.getWidth() - 5 - renderer.getWidth(arrow), y, color);
                 return;
             }
@@ -526,10 +577,10 @@ public final class PlayerListScreen extends Screen {
             String status = filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE).getString();
             int statusWidth = renderer.getWidth(status);
             int nameWidth = this.getWidth() - 19 - statusWidth;
-            String name = trimPlayerName(renderer, player.name(), player.comment().isEmpty() ? nameWidth : Math.min(52, nameWidth));
+            String name = shorten(renderer, player.name(), player.comment().isEmpty() ? nameWidth : Math.min(52, nameWidth));
             int statusX = left + 9 + renderer.getWidth(name) + 5;
             context.drawTextWithShadow(renderer, name, left + 9, y, color);
-            context.drawTextWithShadow(renderer, status, statusX, y, player.online() ? 0xFF77E354 : 0xFFDDDDDD);
+            context.drawTextWithShadow(renderer, status, statusX, y, player.online() ? ONLINE : MUTED);
             int commentX = statusX + statusWidth + 5;
             String comment = renderer.trimToWidth(player.comment(), left + this.getWidth() - 5 - commentX);
             context.drawTextWithShadow(renderer, comment, commentX, y, color);
@@ -550,10 +601,11 @@ public final class PlayerListScreen extends Screen {
         }
         List<GroupRow> rows = new ArrayList<>();
         groups.forEach((name, members) -> {
-            rows.add(new GroupRow(name, null));
+            long online = members.stream().filter(PlayerRow::online).count();
+            rows.add(new GroupRow(name, null, online + "/" + members.size()));
             if (this.expandedGroups.contains(name)) {
                 for (PlayerRow player : members) {
-                    rows.add(new GroupRow(name, player));
+                    rows.add(new GroupRow(name, player, ""));
                 }
             }
         });
@@ -577,6 +629,8 @@ public final class PlayerListScreen extends Screen {
     }
 
     private void updateRowButtons() {
+        backPage.active = firstRow > 0;
+        nextPage.active = firstRow < maxFirstRow();
         for (int row = 0; row < this.detailsButtons.size(); row++) {
             int index = this.firstRow + row;
             ButtonWidget details = this.detailsButtons.get(row);
@@ -589,11 +643,12 @@ public final class PlayerListScreen extends Screen {
                             : Text.literal(player.name() + " ").append(filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE))
                                     .append(" ").append(player.comment());
                     details.setMessage(label);
-                    details.setTooltip(player == null ? null : Tooltip.of(Text.literal(player.name())));
+                    details.setTooltip(Tooltip.of(label));
                     details.active = true;
                 } else {
                     details.setMessage(Text.translatable("gui.org-player-controller.manage"));
-                    details.setTooltip(Tooltip.of(Text.literal(this.players.get(index).name())));
+                    String name = players.get(index).name();
+                    details.setTooltip(textRenderer.getWidth(name) > 94 ? Tooltip.of(Text.literal(name)) : null);
                     details.active = true;
                 }
             }
@@ -637,7 +692,9 @@ public final class PlayerListScreen extends Screen {
                 this.operationMessages.clear();
             }
             this.feedbackTicks = 80;
-            if (!command.startsWith("playerManager schedule ") && !command.startsWith("player ")) {
+            if (command.startsWith("opcToggle ")) {
+                detailsRefreshTicks = 1;
+            } else if (!command.startsWith("playerManager schedule ") && !command.startsWith("player ")) {
                 this.refreshTicks = 5;
             } else {
                 detailsRefreshTicks = 4;
@@ -708,9 +765,7 @@ public final class PlayerListScreen extends Screen {
     }
 
     private int maxFirstRow() {
-        int visible = this.rowsPerPage();
-        return Math.max(0, this.isSplit() ? this.rowCount() - visible
-                : (Math.ceilDiv(this.rowCount(), visible) - 1) * visible);
+        return Math.max(0, (Math.ceilDiv(rowCount(), rowsPerPage()) - 1) * rowsPerPage());
     }
 
     @Override
@@ -719,10 +774,8 @@ public final class PlayerListScreen extends Screen {
         if (last == 0 || vertical == 0) {
             return super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
         }
-        int step = this.isSplit() ? 1 : this.rowsPerPage();
-        int next = (this.firstRow / step + (vertical > 0 ? -1 : 1)) * step;
-        this.firstRow = Math.clamp(next, 0, last);
-        this.updateRowButtons();
+        if (isSplit() && mouseX > listPanelRight()) return false;
+        movePage(vertical > 0 ? -1 : 1);
         return true;
     }
 
@@ -766,16 +819,19 @@ public final class PlayerListScreen extends Screen {
                 this.selectedDetails.drawDetails(context, this.textRenderer, detailsLeft, top, true);
             }
         } else {
-            drawFrame(context, listLeft, top, listRight, bottom);
-            context.drawText(this.textRenderer, this.title, left + 10, top + 5, 0xFF202020, false);
+            drawWindow(context, textRenderer, title, listLeft, top + 11, listRight, bottom);
             drawInset(context, listLeft, top + 11, listRight, top + NARROW_ROW_TOP - PANEL_PADDING);
             drawInset(context, listLeft, top + NARROW_ROW_TOP - PANEL_PADDING, listRight, bottom);
         }
 
+        String pages = (firstRow / rowsPerPage() + 1) + "/" + (maxFirstRow() / rowsPerPage() + 1);
+        context.drawCenteredTextWithShadow(textRenderer, shorten(textRenderer, pages, 34),
+                listRight - PANEL_PADDING - 32, backPage.getY() + 4, 0xFFDDDDDD);
         if (this.players.isEmpty()) {
             Text emptyMessage = this.allPlayers.isEmpty() ? this.message
                     : Text.translatable("screen.org-player-controller.list.no_matches");
-            context.drawCenteredTextWithShadow(this.textRenderer, emptyMessage, centerX, top + (split ? 115 : 105), 0xFFFFFFFF);
+            context.drawCenteredTextWithShadow(this.textRenderer, shorten(textRenderer, emptyMessage.getString(), listRight - listLeft - 12),
+                    centerX, top + (split ? 115 : 125), 0xFFFFFFFF);
         }
         for (int row = 0; !split && row < this.rowsPerPage() && this.firstRow + row < this.players.size(); row++) {
             PlayerRow player = this.players.get(this.firstRow + row);
@@ -783,15 +839,19 @@ public final class PlayerListScreen extends Screen {
             context.fill(left + 9, y, centerX + 131, y + BUTTON_ROW_STEP - 1, row % 2 == 0 ? 0xFF4A4A4A : 0xFF414141);
             this.drawHead(context, player, left + 13, y + 2, 16);
             int textX = left + 34;
-            context.drawText(this.textRenderer, trimPlayerName(this.textRenderer, player.name(), 94),
+            context.drawText(this.textRenderer, shorten(this.textRenderer, player.name(), 94),
                     textX, y + 6, 0xFFFFFFFF, true);
             context.fill(centerX - 8, y + 8, centerX - 3, y + 13,
-                    player.online() ? 0xFF77E354 : 0xFFB5B5B5);
+                    player.online() ? ONLINE : MUTED);
             context.drawText(this.textRenderer, filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE),
-                    centerX + 1, y + 6, 0xFFFFFFFF, true);
+                    centerX + 1, y + 6, player.online() ? ONLINE : MUTED, true);
             String group = player.groups().isEmpty() ? filterLabel(Filter.UNGROUPED).getString()
                     : String.join(", ", player.groups());
-            context.drawText(this.textRenderer, this.textRenderer.trimToWidth(group, 40),
+            if ((textRenderer.getWidth(player.name()) > 94 || textRenderer.getWidth(group) > 40)
+                    && mouseX >= left + 9 && mouseX < centerX + 80 && mouseY >= y && mouseY < y + BUTTON_HEIGHT) {
+                context.drawTooltip(textRenderer, Text.literal(player.name() + " " + group), mouseX, mouseY);
+            }
+            context.drawText(this.textRenderer, shorten(textRenderer, group, 40),
                     centerX + 40, y + 6, 0xFFDDDDDD, true);
         }
 

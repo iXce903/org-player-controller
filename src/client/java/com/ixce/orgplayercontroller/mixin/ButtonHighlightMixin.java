@@ -12,7 +12,8 @@ abstract class ButtonHighlightMixin {
     @Redirect(method = "renderWidget", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/widget/PressableWidget;isSelected()Z"))
     private boolean opc$renderHoverHighlight(PressableWidget button) {
-        return PlayerListScreen.usesHoverOnlyButtons(MinecraftClient.getInstance().currentScreen)
+        var client = MinecraftClient.getInstance();
+        return !client.getNavigationType().isKeyboard() && PlayerListScreen.usesHoverOnlyButtons(client.currentScreen)
                 ? button.isHovered() : button.isSelected();
     }
 }

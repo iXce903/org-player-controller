@@ -8,6 +8,12 @@ import java.util.Map;
 
 @Mixin(value = EntityPlayerActionPack.class, remap = false)
 public interface ActionPackAccessor {
+    @Accessor("forward")
+    float opc$getForward();
+
+    @Accessor("strafing")
+    float opc$getStrafing();
+
     @Accessor("actions")
     Map<EntityPlayerActionPack.ActionType, EntityPlayerActionPack.Action> opc$getActions();
 }

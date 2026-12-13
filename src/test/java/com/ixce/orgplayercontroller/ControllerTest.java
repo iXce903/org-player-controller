@@ -12,6 +12,39 @@ public class ControllerTest {
     private final ScheduleRow a = new ScheduleRow("Alice", "logout", 100);
     private final ScheduleRow b = new ScheduleRow("Bob", "login", 20);
 
+    @Test public void toggleHighlightsAreIndependent() {
+        var state = new PlayerListNetwork.ControlState(1, 1, true, 1, -1, true, false);
+        for (String key : List.of("interval", "use", "forward", "right", "sneak")) assertTrue(key, state.running(key));
+        for (String key : List.of("attack", "use_interval", "backward", "left", "turn_left", "stop")) assertFalse(key, state.running(key));
+        var previous = new PlayerListNetwork.ControlState(1, 10, false);
+        assertTrue(previous.running("attack"));
+        assertTrue(previous.running("use_interval"));
+    }
+
+    @Test public void delayConversionsAreSafeForTicks() {
+        assertEquals(42, ControllerLogic.DelayUnit.SECONDS.seconds(42));
+        assertEquals(120, ControllerLogic.DelayUnit.MINUTES.seconds(2));
+        assertEquals(7200, ControllerLogic.DelayUnit.HOURS.seconds(2));
+        for (var unit : ControllerLogic.DelayUnit.values()) {
+            int max = Integer.MAX_VALUE / 20 / unit.seconds(1);
+            assertTrue(unit.seconds(max) * 20 > 0);
+            assertEquals(0, unit.seconds(max + 1));
+            assertEquals(0, unit.seconds(0));
+            assertEquals(0, unit.seconds(-1));
+            assertEquals(0, unit.seconds(Integer.MAX_VALUE));
+        }
+    }
+
+    @Test public void sortIsStableAndDoesNotChangeSource() {
+        var z = new PlayerRow("Zed", false, true, false, false, "note", List.of("Farm"), Map.of(), null, null, null);
+        var b = new PlayerRow("Bob", true, true, true, false, "", List.of(), Map.of(), null, null, null);
+        var a = new PlayerRow("alice", true, true, true, false, "", List.of(), Map.of(), null, null, null);
+        var rows = List.of(z, b, a);
+        assertEquals(List.of(b, a, z), ControllerLogic.Sort.ONLINE.apply(rows));
+        assertEquals(List.of(a, b, z), ControllerLogic.Sort.NAME.apply(rows));
+        assertEquals(List.of(z, b, a), ControllerLogic.Sort.DEFAULT.apply(rows));
+    }
+
     @Test public void individualSchedulesNeverIncludeAnotherPlayer() {
         assertEquals(List.of(b), ControllerLogic.schedules(List.of(a, b), "BOB", ""));
         assertTrue(ControllerLogic.schedules(List.of(a), "Bob", "").isEmpty());

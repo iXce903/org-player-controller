@@ -5,6 +5,8 @@ import carpet.helpers.EntityPlayerActionPack.Action;
 import carpet.helpers.EntityPlayerActionPack.ActionType;
 import carpet.patches.EntityPlayerMPFake;
 import com.ixce.orgplayercontroller.mixin.ActionPackAccessor;
+import com.ixce.orgplayercontroller.mixin.ActionAccessor;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.ixce.orgplayercontroller.mixin.DelayedScheduleAccessor;
 import com.ixce.orgplayercontroller.mixin.ReloginScheduleAccessor;
 import com.google.gson.Gson;
@@ -134,6 +136,23 @@ public final class PlayerListNetwork {
     public static void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {
             CommandNode<ServerCommandSource> root = dispatcher.getRoot();
+            var toggle = CommandManager.literal("opcToggle")
+                    .requires(source -> canUse(root, source, "playerManager", "list")
+                            && canUse(root, source, "player", "player", "stop"));
+            for (var entry : TOGGLES.entrySet()) {
+                String key = entry.getKey();
+                String[] path = ("player player " + entry.getValue()).split(" ");
+                var target = CommandManager.argument("name", StringArgumentType.string())
+                        .executes(ctx -> toggleAction(ctx.getSource(), StringArgumentType.getString(ctx, "name"), key, 0));
+                if (entry.getValue().endsWith(" interval")) {
+                    target.then(CommandManager.argument("ticks", IntegerArgumentType.integer(1))
+                            .executes(ctx -> toggleAction(ctx.getSource(), StringArgumentType.getString(ctx, "name"),
+                                    key, IntegerArgumentType.getInteger(ctx, "ticks"))));
+                }
+                toggle.then(CommandManager.literal(key).requires(source -> canUse(root, source, path)
+                        && (!key.equals("sneak") || canUse(root, source, "player", "player", "unsneak"))).then(target));
+            }
+            dispatcher.register(toggle);
             dispatcher.register(CommandManager.literal("opcRenameGroup")
                     .requires(source -> canUse(root, source, "playerManager", "group", "add")
                             && canUse(root, source, "playerManager", "group", "remove"))
@@ -373,15 +392,69 @@ public final class PlayerListNetwork {
         }
     }
 
-    public record ControlState(int attackInterval, int useInterval, boolean sneaking) {
+    private static final Map<String, String> TOGGLES = Map.of(
+            "attack", "attack continuous", "use", "use continuous",
+            "interval", "attack interval", "use_interval", "use interval",
+            "forward", "move forward", "backward", "move backward",
+            "left", "move left", "right", "move right", "sneak", "sneak");
+
+    private static int toggleAction(ServerCommandSource source, String name, String key, int ticks) {
+        var player = source.getServer().getPlayerManager().getPlayer(name);
+        if (!(player instanceof EntityPlayerMPFake)) return 0;
+        var pack = ((ServerPlayerInterface) player).getActionPack();
+        // Resolve both clicks on the server, even when the client has not received the first update yet.
+        boolean stop = ControlState.read(player).running(key);
+        switch (key) {
+            case "forward", "backward" -> pack.setForward(stop ? 0 : key.equals("forward") ? 1 : -1);
+            case "left", "right" -> pack.setStrafing(stop ? 0 : key.equals("left") ? 1 : -1);
+            case "sneak" -> pack.setSneaking(!stop);
+            case "attack", "use", "interval", "use_interval" -> {
+                boolean periodic = key.endsWith("interval");
+                if (!stop && periodic && ticks == 0) return 0;
+                ActionType type = key.startsWith("use") ? ActionType.USE : ActionType.ATTACK;
+                // Carpet stops only the given action when its replacement is null.
+                pack.start(type, stop ? null : periodic ? Action.interval(ticks) : Action.continuous());
+            }
+            default -> { return 0; }
+        }
+        return 1;
+    }
+
+    public record ControlState(int attackInterval, int useInterval, boolean sneaking, float forward, float strafe,
+                               boolean periodicAttack, boolean periodicUse) {
+        public boolean running(String key) {
+            return switch (key) {
+                case "attack" -> attackInterval == 1 && !periodicAttack;
+                case "use" -> useInterval == 1 && !periodicUse;
+                case "interval" -> attackInterval > 1 || attackInterval == 1 && periodicAttack;
+                case "use_interval" -> useInterval > 1 || useInterval == 1 && periodicUse;
+                case "sneak" -> sneaking;
+                case "forward" -> forward > 0;
+                case "backward" -> forward < 0;
+                case "left" -> strafe > 0;
+                case "right" -> strafe < 0;
+                default -> false;
+            };
+        }
+
+        public ControlState(int attackInterval, int useInterval, boolean sneaking) {
+            this(attackInterval, useInterval, sneaking, 0, 0, false, false);
+        }
+
         private static ControlState read(ServerPlayerEntity player) {
             if (!(player instanceof EntityPlayerMPFake)) {
                 return null;
             }
             var pack = ((ServerPlayerInterface) player).getActionPack();
-            var actions = ((ActionPackAccessor) pack).opc$getActions();
+            var accessor = (ActionPackAccessor) pack;
+            var actions = accessor.opc$getActions();
             return new ControlState(interval(actions.get(ActionType.ATTACK)), interval(actions.get(ActionType.USE)),
-                    player.isSneaking());
+                    player.isSneaking(), accessor.opc$getForward(), accessor.opc$getStrafing(),
+                    periodic(actions.get(ActionType.ATTACK)), periodic(actions.get(ActionType.USE)));
+        }
+
+        private static boolean periodic(Action action) {
+            return interval(action) > 0 && !((ActionAccessor) (Object) action).opc$isContinuous();
         }
 
         private static int interval(Action action) {

@@ -31,6 +31,7 @@ repositories {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
     minecraft "com.mojang:minecraft:${minecraft_version}"
     mappings "net.fabricmc:yarn:${yarn_mappings}:v2"
 
@@ -41,14 +42,15 @@ dependencies {
     modImplementation "curse.maven:carpet-349239:6713262"
 
     // Carpet Org Addition 1.41.6 for Minecraft 1.21.8.
-    modImplementation "maven.modrinth:L0bOPIqR:7NtyRZWA"
+    modImplementation "maven.modrinth:L0bOPIqR:${findProperty('org_version_id') ?: '7NtyRZWA'}"
 }
 
+def modVersion = project.version.toString()
 processResources {
-    inputs.property "version", project.version
+    inputs.property "version", modVersion
 
     filesMatching("fabric.mod.json") {
-        expand "version": project.version
+        expand "version": modVersion
     }
 }
 

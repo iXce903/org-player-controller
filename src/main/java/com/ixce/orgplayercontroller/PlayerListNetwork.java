@@ -45,7 +45,7 @@ public final class PlayerListNetwork {
     private static final Gson GSON = new Gson();
     private static final TypeToken<List<PlayerRow>> ROWS = new TypeToken<>() {};
     private static final TypeToken<List<ScheduleRow>> SCHEDULES = new TypeToken<>() {};
-    private static final int MAX_JSON_LENGTH = 262_144;
+    private static final int MAX_JSON_LENGTH = JsonParts.LIMIT;
 
     private PlayerListNetwork() {
     }
@@ -83,19 +83,20 @@ public final class PlayerListNetwork {
 
         static void sendRows(int sequence, List<PlayerRow> rows, Consumer<Response> send) {
             String json = GSON.toJson(rows, ROWS.getType());
-            if (json.length() <= MAX_JSON_LENGTH) {
-                send.accept(new Response(sequence, "ok", json));
-                return;
-            }
-            for (int start = 0; start < json.length();) {
-                int end = start + Math.min(MAX_JSON_LENGTH, json.length() - start);
-                if (end < json.length() && Character.isHighSurrogate(json.charAt(end - 1))) {
-                    end--;
-                }
-                send.accept(new Response(sequence, "part", json.substring(start, end)));
-                start = end;
-            }
-            send.accept(new Response(sequence, "complete", Integer.toString(json.length())));
+            JsonParts.send(json, (status, data) -> send.accept(new Response(sequence, status, data)));
+        }
+    }
+
+    /** Separate channel keeps legacy clients and servers wire-compatible. */
+    public record Query(int sequence, String kind, String target) implements CustomPayload {
+        public static final Id<Query> ID = new Id<>(Identifier.of(OrgPlayerController.MOD_ID, "query_v2"));
+        public static final PacketCodec<RegistryByteBuf, Query> CODEC = PacketCodec.tuple(
+                PacketCodecs.VAR_INT, Query::sequence, PacketCodecs.string(16), Query::kind,
+                PacketCodecs.string(256), Query::target, Query::new);
+
+        @Override
+        public Id<Query> getId() {
+            return ID;
         }
     }
 
@@ -170,46 +171,61 @@ public final class PlayerListNetwork {
         PayloadTypeRegistry.playS2C().register(Response.ID, Response.CODEC);
         PayloadTypeRegistry.playC2S().register(ScheduleRequest.ID, ScheduleRequest.CODEC);
         PayloadTypeRegistry.playS2C().register(ScheduleResponse.ID, ScheduleResponse.CODEC);
-        ServerPlayNetworking.registerGlobalReceiver(ScheduleRequest.ID, (request, context) -> {
-            ServerPlayerEntity player = context.player();
-            if (ServerPlayNetworking.canSend(player, ScheduleResponse.ID)) {
-                ServerPlayNetworking.send(player, readScheduleResponse(request.sequence(), player.getCommandSource()));
-            }
-        });
-        ServerPlayNetworking.registerGlobalReceiver(Request.ID, (request, context) -> {
-            ServerPlayerEntity player = context.player();
-            if (!ServerPlayNetworking.canSend(player, Response.ID)) {
-                return;
-            }
-            var source = player.getCommandSource();
-            MinecraftServer server = source.getServer();
-            CommandNode<ServerCommandSource> node = server.getCommandManager().getDispatcher().getRoot();
-            for (String literal : List.of("playerManager", "list")) {
-                var child = node.getChild(literal);
-                if (child == null || !child.canUse(source)) {
-                    ServerPlayNetworking.send(player, new Response(request.sequence(), "denied", ""));
-                    return;
-                }
-                node = child;
-            }
-            try {
-                Response.sendRows(request.sequence(), readPlayers(server),
-                        response -> ServerPlayNetworking.send(player, response));
-            } catch (RuntimeException exception) {
-                OrgPlayerController.LOGGER.error("Could not read player manager records", exception);
-                ServerPlayNetworking.send(player, new Response(request.sequence(), "error", ""));
+        PayloadTypeRegistry.playC2S().register(Query.ID, Query.CODEC);
+        GroupJobs.register();
+        ServerPlayNetworking.registerGlobalReceiver(ScheduleRequest.ID, (request, context) ->
+                schedules(context.player(), request.sequence(), "", false));
+        ServerPlayNetworking.registerGlobalReceiver(Request.ID, (request, context) ->
+                players(context.player(), request.sequence(), null, true));
+        ServerPlayNetworking.registerGlobalReceiver(Query.ID, (request, context) -> {
+            switch (request.kind()) {
+                case "list" -> players(context.player(), request.sequence(), null, false);
+                case "detail" -> players(context.player(), request.sequence(), request.target(), true);
+                case "schedule" -> schedules(context.player(), request.sequence(), request.target(), true);
             }
         });
     }
 
-    private static ScheduleResponse readScheduleResponse(int sequence, ServerCommandSource source) {
+    private static void players(ServerPlayerEntity player, int sequence, String target, boolean details) {
+        if (!ServerPlayNetworking.canSend(player, Response.ID)) return;
+        var source = player.getCommandSource();
+        MinecraftServer server = source.getServer();
+        var root = server.getCommandManager().getDispatcher().getRoot();
+        if (!canUse(root, source, "playerManager", "list")) {
+            ServerPlayNetworking.send(player, new Response(sequence, "denied", ""));
+            return;
+        }
+        try {
+            Response.sendRows(sequence, readPlayers(server, target, details),
+                    response -> ServerPlayNetworking.send(player, response));
+        } catch (RuntimeException exception) {
+            OrgPlayerController.LOGGER.error("Could not read player manager records", exception);
+            ServerPlayNetworking.send(player, new Response(sequence, "error", ""));
+        }
+    }
+
+    private static void schedules(ServerPlayerEntity player, int sequence, String target, boolean split) {
+        if (!ServerPlayNetworking.canSend(player, ScheduleResponse.ID)) return;
+        try {
+            sendSchedules(sequence, player.getCommandSource(), target, split,
+                    response -> ServerPlayNetworking.send(player, response));
+        } catch (RuntimeException exception) {
+            OrgPlayerController.LOGGER.error("Could not read schedules", exception);
+            ServerPlayNetworking.send(player, new ScheduleResponse(sequence, "error", false, ""));
+        }
+    }
+
+    private static void sendSchedules(int sequence, ServerCommandSource source, String target,
+                                      boolean split, Consumer<ScheduleResponse> send) {
         MinecraftServer server = source.getServer();
         CommandNode<ServerCommandSource> root = server.getCommandManager().getDispatcher().getRoot();
         if (!canUse(root, source, "playerManager", "schedule", "list")) {
-            return new ScheduleResponse(sequence, "denied", false, "");
+            send.accept(new ScheduleResponse(sequence, "denied", false, ""));
+            return;
         }
         List<ScheduleRow> rows = ServerComponentCoordinator.getCoordinator(server).getServerTaskManager()
                 .stream(PlayerScheduleTask.class)
+                .filter(task -> target.isEmpty() || target.equalsIgnoreCase(task.getPlayerName()))
                 .map(task -> switch (task) {
                     case DelayedLoginTask login when !login.stopped() -> new ScheduleRow(login.getPlayerName(), "login",
                             ((DelayedScheduleAccessor) login).opc$getRemainingTicks());
@@ -223,13 +239,15 @@ public final class PlayerListNetwork {
                 .sorted(Comparator.comparing(ScheduleRow::name, String.CASE_INSENSITIVE_ORDER).thenComparing(ScheduleRow::action))
                 .toList();
         String json = GSON.toJson(rows, SCHEDULES.getType());
-        if (json.length() > MAX_JSON_LENGTH) {
-            return new ScheduleResponse(sequence, "error", false, "");
+        boolean cancel = canUse(root, source, "playerManager", "schedule", "cancel");
+        if (!split && json.length() > MAX_JSON_LENGTH) {
+            send.accept(new ScheduleResponse(sequence, "error", false, ""));
+            return;
         }
-        return new ScheduleResponse(sequence, "ok", canUse(root, source, "playerManager", "schedule", "cancel"), json);
+        JsonParts.send(json, (status, data) -> send.accept(new ScheduleResponse(sequence, status, cancel, data)));
     }
 
-    private static boolean canUse(CommandNode<ServerCommandSource> node, ServerCommandSource source, String... path) {
+    static boolean canUse(CommandNode<ServerCommandSource> node, ServerCommandSource source, String... path) {
         for (String segment : path) {
             node = node.getChild(segment);
             if (node == null || !node.canUse(source)) {
@@ -291,33 +309,18 @@ public final class PlayerListNetwork {
 
     private static int runGroup(ServerCommandSource source, String group, boolean disconnect) {
         MinecraftServer server = source.getServer();
-        int count = 0;
-        for (FakePlayerSerializer member : FetcherUtils.getFakePlayerSerializationManager(server).list()) {
-            if (!member.getGroups().contains(group)) {
-                continue;
-            }
-            String name = member.getFakePlayerName();
-            ServerPlayerEntity online = server.getPlayerManager().getPlayer(name);
-            if (disconnect ? online instanceof EntityPlayerMPFake : online == null) {
-                String argument = StringArgumentType.escapeIfRequired(name);
-                server.getCommandManager().executeWithPrefix(source, disconnect
-                        ? "player " + argument + " kill" : "playerManager spawn " + argument);
-                count++;
-            }
-        }
-        if (count == 0) {
-            source.sendFeedback(() -> Text.translatable("gui.org-player-controller.group_no_targets", group), false);
-        }
-        return count;
+        return GroupJobs.enqueue(server, source, group, disconnect);
     }
 
-    private static List<PlayerRow> readPlayers(MinecraftServer server) {
+    private static List<PlayerRow> readPlayers(MinecraftServer server, String target, boolean details) {
         Map<String, PlayerRow> rows = new LinkedHashMap<>();
-        for (FakePlayerSerializer saved : FetcherUtils.getFakePlayerSerializationManager(server).list()) {
+        var manager = FetcherUtils.getFakePlayerSerializationManager(server);
+        var records = target == null ? manager.list() : manager.get(target).stream().toList();
+        for (FakePlayerSerializer saved : records) {
             String name = saved.getFakePlayerName();
-            JsonObject data = saved.toJson();
+            JsonObject data = details ? saved.toJson() : null;
             Map<String, Integer> startup = new LinkedHashMap<>();
-            if (data.has("startup")) {
+            if (data != null && data.has("startup")) {
                 for (JsonElement element : data.getAsJsonArray("startup")) {
                     JsonObject action = element.getAsJsonObject();
                     startup.put(action.get("action").getAsString(), action.get("delay").getAsInt());
@@ -326,19 +329,32 @@ public final class PlayerListNetwork {
             ServerPlayerEntity online = server.getPlayerManager().getPlayer(name);
             rows.put(name.toLowerCase(Locale.ROOT),
                     new PlayerRow(name, online != null, true, online instanceof EntityPlayerMPFake,
-                            data.get("autologin").getAsBoolean(),
+                            data != null && data.get("autologin").getAsBoolean(),
                             saved.hasComment() ? saved.getComment() : "", saved.getGroups().stream()
                                     .filter(Objects::nonNull)
                                     .filter(group -> !group.isBlank())
-                                    .sorted().toList(), Map.copyOf(startup), online == null ? new PlayerLocation(data) : new PlayerLocation(online), ControlState.read(online), PlayerHealth.read(online)));
+                                    .sorted().toList(), Map.copyOf(startup),
+                            !details ? null : online == null ? new PlayerLocation(data)
+                                    : online instanceof EntityPlayerMPFake ? new PlayerLocation(online) : null,
+                            details ? ControlState.read(online) : null,
+                            details && online instanceof EntityPlayerMPFake ? PlayerHealth.read(online) : null));
         }
-        for (ServerPlayerEntity online : server.getPlayerManager().getPlayerList()) {
-            if (online instanceof EntityPlayerMPFake) {
-                String name = online.getName().getString();
-                rows.putIfAbsent(name.toLowerCase(Locale.ROOT), new PlayerRow(name, true, false, true, false, "", List.of(), Map.of(), new PlayerLocation(online), ControlState.read(online), PlayerHealth.read(online)));
-            }
+        var players = server.getPlayerManager();
+        if (target != null) {
+            addOnline(rows, players.getPlayer(target), details);
+        } else {
+            for (var online : players.getPlayerList()) addOnline(rows, online, details);
         }
         return List.copyOf(rows.values());
+    }
+
+    private static void addOnline(Map<String, PlayerRow> rows, ServerPlayerEntity online, boolean details) {
+        if (!(online instanceof EntityPlayerMPFake)) return;
+        String name = online.getNameForScoreboard();
+        rows.computeIfAbsent(name.toLowerCase(Locale.ROOT), ignored -> new PlayerRow(
+                name, true, false, true, false, "", List.of(), Map.of(),
+                details ? new PlayerLocation(online) : null, details ? ControlState.read(online) : null,
+                details ? PlayerHealth.read(online) : null));
     }
 
     public record PlayerLocation(String dimension, int x, int y, int z) {
@@ -380,6 +396,18 @@ public final class PlayerListNetwork {
     }
 
     public record PlayerRow(String name, boolean online, boolean saved, boolean fake, boolean autoLogin, String comment, List<String> groups, Map<String, Integer> startup, PlayerLocation location, ControlState control, PlayerHealth health) {
+        public PlayerRow {
+            if (online && !fake) {
+                location = null;
+                control = null;
+                health = null;
+            }
+        }
+
+        public boolean occupied() {
+            return online && !fake;
+        }
+
         public PlayerRow withoutLocation() {
             return new PlayerRow(this.name, this.online, this.saved, this.fake, this.autoLogin,
                     this.comment, this.groups, this.startup, null, null, null);

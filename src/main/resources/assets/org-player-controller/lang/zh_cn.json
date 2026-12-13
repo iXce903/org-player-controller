@@ -21,7 +21,6 @@
   "gui.org-player-controller.batch.spawn": "批量创建",
   "gui.org-player-controller.batch.spawn_location": "在你当前位置批量生成假玩家。",
   "gui.org-player-controller.batch.drop": "批量丢物品",
-  "gui.org-player-controller.batch.drop_hint": "目标在线假玩家会丢出全部随身物品。",
   "gui.org-player-controller.batch.drop_confirm": "让 %s 至 %s 范围内的在线假玩家丢出全部随身物品？物品会掉在各自所在位置。",
   "gui.org-player-controller.batch.invalid_range": "编号必须在 1 到 %s 之间。",
   "gui.org-player-controller.batch.limit": "编号范围每批最多包含 %s 名假玩家。",
@@ -108,7 +107,7 @@
   "gui.org-player-controller.schedule.seconds": "延时或重登间隔（秒）",
   "gui.org-player-controller.schedule.login": "定时上线",
   "gui.org-player-controller.schedule.logout": "定时下线",
-  "gui.org-player-controller.schedule.cancel": "取消计划",
+  "gui.org-player-controller.schedule.cancel": "取消全部",
   "gui.org-player-controller.schedule.cancel_selected": "取消此玩家计划",
   "gui.org-player-controller.schedule.cancel_player": "取消此假玩家的所有定时计划",
   "gui.org-player-controller.schedule.list": "定时计划",
@@ -138,5 +137,15 @@
   "gui.org-player-controller.control.attack_once": "单次左键",
   "gui.org-player-controller.control.use_once": "单次右键",
   "gui.org-player-controller.control.use_interval": "周期右键",
-  "gui.org-player-controller.control.use_ticks": "右键/%s gt"
+  "gui.org-player-controller.control.use_ticks": "右键/%s gt",
+  "gui.org-player-controller.occupied": "真人占用",
+  "gui.org-player-controller.group_busy": "队列已满或该分组正在执行任务。",
+  "gui.org-player-controller.group_aborted": "分组任务中止，请检查权限或服务端日志。",
+  "gui.org-player-controller.group_progress": "「%s」已检查 %s/%s，已提交 %s。",
+  "gui.org-player-controller.group_done": "「%s」已达到目标状态 %s，未确认或跳过 %s。",
+  "gui.org-player-controller.schedule.too_large": "计划过多，请使用单人计划页。",
+  "screen.org-player-controller.list.too_large": "名单过大，无法一次载入。",
+  "gui.org-player-controller.no_permission": "没有执行此操作的权限。",
+  "gui.org-player-controller.batch.progress": "批量创建已确认 %s/%s。",
+  "gui.org-player-controller.batch.timeout": "批量创建等待结束，仍有 %s 个未确认。"
 }

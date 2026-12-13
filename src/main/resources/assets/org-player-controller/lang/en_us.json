@@ -21,7 +21,6 @@
   "gui.org-player-controller.batch.spawn": "Spawn batch",
   "gui.org-player-controller.batch.spawn_location": "Spawn fake players at your current location.",
   "gui.org-player-controller.batch.drop": "Drop all items",
-  "gui.org-player-controller.batch.drop_hint": "Drop empties matching online bots’ inventories.",
   "gui.org-player-controller.batch.drop_confirm": "Drop all items carried by online fake players from %s through %s? Items will fall at each player’s location.",
   "gui.org-player-controller.batch.invalid_range": "Numbers must be between 1 and %s.",
   "gui.org-player-controller.batch.limit": "Each batch can cover up to %s numbers.",
@@ -108,7 +107,7 @@
   "gui.org-player-controller.schedule.seconds": "Delay or relogin interval in seconds",
   "gui.org-player-controller.schedule.login": "Schedule login",
   "gui.org-player-controller.schedule.logout": "Schedule logout",
-  "gui.org-player-controller.schedule.cancel": "Cancel schedule",
+  "gui.org-player-controller.schedule.cancel": "Cancel all",
   "gui.org-player-controller.schedule.cancel_selected": "Cancel for this bot",
   "gui.org-player-controller.schedule.cancel_player": "Cancel all schedules for this fake player",
   "gui.org-player-controller.schedule.list": "Scheduled tasks",
@@ -138,5 +137,15 @@
   "gui.org-player-controller.control.attack_once": "Single Left Click",
   "gui.org-player-controller.control.use_once": "Single Right Click",
   "gui.org-player-controller.control.use_interval": "Periodic Use",
-  "gui.org-player-controller.control.use_ticks": "Use/%s gt"
+  "gui.org-player-controller.control.use_ticks": "Use/%s gt",
+  "gui.org-player-controller.occupied": "Human online",
+  "gui.org-player-controller.group_busy": "Queue full or group already running.",
+  "gui.org-player-controller.group_aborted": "Group operation stopped. Check permissions or server log.",
+  "gui.org-player-controller.group_progress": "%s checked %s/%s, submitted %s.",
+  "gui.org-player-controller.group_done": "%s reached target %s, unconfirmed or skipped %s.",
+  "gui.org-player-controller.schedule.too_large": "Too many schedules. Open a single player instead.",
+  "screen.org-player-controller.list.too_large": "Roster too large to load.",
+  "gui.org-player-controller.no_permission": "You do not have permission for this operation.",
+  "gui.org-player-controller.batch.progress": "Batch confirmed %s/%s.",
+  "gui.org-player-controller.batch.timeout": "Batch timed out with %s unconfirmed."
 }

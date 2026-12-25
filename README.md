@@ -64,7 +64,7 @@
 ## 客户端回归与双版本对照
 
 - 使用 JDK 21 运行 `.\gradlew.bat runChecks`，会在 `build/checks` 内创建独立世界。测试入口位于 `verification/java`，不会随发布包分发。
-- 两个相邻项目均构建后运行 `python verification/parity.py`，核对版本、界面、控制动作、命令入口、网络字段、翻译和单元测试，并检查两个发布包。
+- 将 `org-player-controller-1.21.x` 和 `org-player-controller-26.x` 放在同一父目录下。两个项目均构建后，在 1.21.x 项目根目录运行 `python verification/parity.py`。脚本读取 Stonecutter 的版本列表，逐个核对两边的发布包、版本和依赖，并对比界面、控制动作、命令入口、网络字段、翻译和单元测试名称。两个分支可以独立发布。
 
 ## 发布构建
 

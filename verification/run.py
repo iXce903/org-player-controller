@@ -22,6 +22,10 @@ def run(loader=None,org=None,api=None):
     loader=loader or minimum.removeprefix('>=')
     org=org or config['org_min_version']
     api=api or config['fabric_api_version'].split('+')[0]
+    org_file=config['org_jar']
+    if org != config['org_min_version']:
+        prefix='carpet-org-addition-mc'+'.'.join(game.split('.')[:2])+'.x-v'+org+'-'
+        org_file, = [name for name in json.loads((project/'dependencies.json').read_bytes()) if name.startswith(prefix)]
     label=release+'-'+loader+'-'+org+'-'+api
     folder=project/'build'/'checks'/(label+'-'+str(time.time_ns()))
     folder.mkdir(parents=True)
@@ -49,7 +53,7 @@ def run(loader=None,org=None,api=None):
         if 'sha256' in lib:assert hashlib.sha256(p.read_bytes()).hexdigest()==lib['sha256']
         cp.append(p)
     m=folder/'mods';m.mkdir()
-    for p in [jar,next((project/'deps').glob('carpet-org-addition-mc'+game[:4]+'.x-v'+org+'-*.jar')),project/'deps'/config['carpet_jar'],cached('net.fabricmc.fabric-api','fabric-api',api+'+'+game) or mods/('fabric-api-'+api+'+'+game+'.jar')]:
+    for p in [jar,project/'deps'/org_file,project/'deps'/config['carpet_jar'],cached('net.fabricmc.fabric-api','fabric-api',api+'+'+game) or mods/('fabric-api-'+api+'+'+game+'.jar')]:
         shutil.copy(p,m)
     out=folder/'probe';out.mkdir()
     with zipfile.ZipFile(next(m.glob("fabric-api-*.jar"))) as api_zip:

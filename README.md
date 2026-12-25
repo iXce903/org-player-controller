@@ -1,13 +1,13 @@
 # Org Player Controller · Minecraft 26.x
 
-v0.3.4 使用一份源码构建四个 Fabric 安装包。1.21.8 在独立项目中维护。
+v0.3.5 使用一份源码构建四个 Fabric 安装包。1.21.8 在独立项目中维护。
 
 | Minecraft | Fabric API 编译版本 | Carpet | Org 最低版本 | Loader 最低版本 |
 | --- | --- | --- | --- | --- |
 | 26.1.2 | 0.155.3 | 26.1+v260402 | 1.46.0 | 0.18.4 |
 | 26.2 | 0.161.0 | 26.2+v260616 | 1.46.0 | 0.19.3 |
 | 26.3 | 0.167.0 | 26.3+v260915 | 1.46.0 | 0.19.5 |
-| 26.4 | 0.169.3 | 26.4+v261209 | 1.47.0 | 0.20.1 |
+| 26.4.1 | 0.169.3 | 26.4.1+v261219 | 1.47.0 | 0.20.1 |
 
 构建时从各目标选用的 Org JAR 读取 fabric.mod.json 的 depends.fabricloader，同时用作默认编译版本和发布包的 Loader 下限。安装时还要满足实际安装的 Fabric API、Carpet 和 Org 的要求。
 
@@ -20,7 +20,7 @@ v0.3.4 使用一份源码构建四个 Fabric 安装包。1.21.8 在独立项目�
 
 ## 安装
 
-将 build/libs 中对应游戏版本的安装包（例如 org-player-controller-v0.3.4+26.3.jar）放入实例的 mods 目录，并安装同一 Minecraft 版本的 Fabric API、Fabric Carpet 和 Carpet Org Addition。每个模组只保留一份。带 sources 的 JAR 用于查阅源码。deps 是开发依赖缓存，里面有多个游戏版本的依赖，不能整体放进 mods。
+将 build/libs 中对应游戏版本的安装包（例如 org-player-controller-v0.3.5+26.4.1.jar）放入实例的 mods 目录，并安装同一 Minecraft 版本的 Fabric API、Fabric Carpet 和 Carpet Org Addition。每个模组只保留一份。带 sources 的 JAR 用于查阅源码。deps 是开发依赖缓存，里面有多个游戏版本的依赖，不能整体放进 mods。
 
 联机需要客户端和服务端都安装相同版本的本模组。按 P 打开名单，按 O 查看准星指向的假玩家。再次点击高亮的持续动作可单独取消，点击跳跃只执行一次。按钮可用性取决于服务器授予的命令权限。周期重登还要求启用 fakePlayerSpawnMemoryLeakFix。
 
@@ -33,10 +33,10 @@ python fetch-deps.py
 .\gradlew.bat build
 ~~~
 
-build 和 buildAndCollect 都会构建并测试全部目标，安装包和源码包统一放在 build/libs，历史包保留。只构建一个版本可运行以下命令，产物在 versions/26.4/build/libs。
+build 和 buildAndCollect 都会构建并测试全部目标，安装包和源码包统一放在 build/libs，历史包保留。只构建一个版本可运行以下命令，产物在 versions/26.4.1/build/libs。
 
 ~~~powershell
-.\gradlew.bat :26.4:build
+.\gradlew.bat :26.4.1:build
 ~~~
 
 ## 维护
@@ -48,7 +48,7 @@ build 和 buildAndCollect 都会构建并测试全部目标，安装包和源码
 
 ## 复测
 
-[v0.3.4 四版本测试记录](verification/summary-v0.3.4.md)
+[v0.3.5 测试记录](verification/summary-v0.3.5.md) · [v0.3.4 历史测试记录](verification/summary-v0.3.4.md)
 
 verification/Probe.java 是独立测试模组。脚本用发布 JAR 在 build/checks 下新建隔离世界，使用离线测试身份。需要 Windows、JDK 25、本机缓存的游戏依赖和资源。MC_ROOT 指向 .minecraft 目录，MC_API_DIR 可指定额外的 Fabric API 缓存。资源索引缺失时脚本会尝试 build/assets。
 

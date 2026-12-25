@@ -53,7 +53,7 @@ dependencies {
 
 def modVersion = project.version.toString().replaceFirst('^v', '')
 processResources {
-    def metadata = [version: modVersion, minecraft: mcVersion == '26.1.2' ? mcVersion : mcVersion + '.x',
+    def metadata = [version: modVersion, minecraft: mcVersion.count('.') == 2 ? mcVersion : mcVersion + '.x',
                     loader: loaderRange, org: project.org_min_version]
     inputs.properties(metadata)
 

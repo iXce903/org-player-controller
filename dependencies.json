@@ -1,0 +1,38 @@
+{
+  "fabric-carpet-26.3+v260915.jar": {
+    "url": "https://cdn.modrinth.com/data/TQTTVgYE/versions/yt9oDFOj/fabric-carpet-26.3%2Bv260915.jar",
+    "sha512": "7a479ba69eb5049cb94365d5044bd58c9f970c50b3484861fe3675f1917f7c99c1b1f50a5e01bdd9ded940d76a995539009a3656e05be2f513f20ec14de991a7"
+  },
+  "carpet-org-addition-mc26.3.x-v1.47.0-2612072121.jar": {
+    "url": "https://cdn.modrinth.com/data/L0bOPIqR/versions/houoGe4K/carpet-org-addition-mc26.3.x-v1.47.0-2612072121.jar",
+    "sha512": "2c40a6266a998a218d5beb9c3fcdda852a5f5bb2384fe9d66069b681bfbf6b4d7f30dc11ceff5d7dab19d58f8fcc597cd11162aeeaf3fd2bb4be1da8be4cfbc6"
+  },
+  "carpet-org-addition-mc26.3.x-v1.46.0-2609161136.jar": {
+    "url": "https://cdn.modrinth.com/data/L0bOPIqR/versions/lHZymt3a/carpet-org-addition-mc26.3.x-v1.46.0-2609161136.jar",
+    "sha512": "3c672617c99acaff455661b10ab4562b1a011b5189dddc61923359295ba3b322d084185b99663e5bb880c172a32be0d90be5b169be24a1f281be7d293ada18a5"
+  },
+  "fabric-carpet-26.4+v261209.jar": {
+    "url": "https://cdn.modrinth.com/data/TQTTVgYE/versions/njLz4gX0/fabric-carpet-26.4%2Bv261209.jar",
+    "sha512": "527932f802bcc5398a4b9163109f51d6b09a4441dbad737a9ec23fca381bc29a86372128fb4fa42169133d0d0026f08d5e1784c0f5bd2f72cb3511d581e0f4c9"
+  },
+  "fabric-carpet-26.2+v260616.jar": {
+    "url": "https://cdn.modrinth.com/data/TQTTVgYE/versions/bGrLxJ8v/fabric-carpet-26.2%2Bv260616.jar",
+    "sha512": "8b8fac6979bd3153f5cfb4faa6bab52e1357eab814492a6658f3c0e1ac2856ad37a626c0a03a0839c39abb7bf56661f77b09d05d10ac01173bcdd373a33c6265"
+  },
+  "fabric-carpet-26.1+v260402.jar": {
+    "url": "https://cdn.modrinth.com/data/TQTTVgYE/versions/ygtmLbO3/fabric-carpet-26.1%2Bv260402.jar",
+    "sha512": "d98b02eb2bd2c7594aac3913c7ddfc8ef6ff724a6b1e86098611e09c303134626eb76e1c9fe910101c6972c8fe0993fb0b21ea99c7affc0e33a0ac64f941954b"
+  },
+  "carpet-org-addition-mc26.4.x-v1.47.0-2612091929.jar": {
+    "url": "https://cdn.modrinth.com/data/L0bOPIqR/versions/UwUg7oZu/carpet-org-addition-mc26.4.x-v1.47.0-2612091929.jar",
+    "sha512": "934d2f86d3496287bb67c0f154be9431d5194bc9bec0fa4f8ca0a25708f3ceb06a5dcb8b91e1a3c8a72725db3a6fc5cd51696052aa967044d444fa6916642f95"
+  },
+  "carpet-org-addition-mc26.2.x-v1.46.0-2609161136.jar": {
+    "url": "https://cdn.modrinth.com/data/L0bOPIqR/versions/1FVlB9OX/carpet-org-addition-mc26.2.x-v1.46.0-2609161136.jar",
+    "sha512": "f8afd04e0a90bca526a6cd7397306beed47988884f414662f1100970475c2ac55884b96b7034ba9da8e9246056666a8ac815d4dd2c08fab6c18c22a4424f5684"
+  },
+  "carpet-org-addition-mc26.1.x-v1.46.0-2609161136.jar": {
+    "url": "https://cdn.modrinth.com/data/L0bOPIqR/versions/K0NAVW2c/carpet-org-addition-mc26.1.x-v1.46.0-2609161136.jar",
+    "sha512": "13882e7e427fd5911a99c453790c9f489a0ff45df6ba81b8d801d43cda0b65d6665666e4580b1a8e23a6daf8f325b12d59042981a618d297795f6b92c022a9ec"
+  }
+}

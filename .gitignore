@@ -17,3 +17,9 @@ run/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local mod dependencies and test cache
+deps/*.jar
+__pycache__/
+verification/*.result
+verification/control.png

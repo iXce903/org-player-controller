@@ -1,8 +1,9 @@
 plugins {
-    id 'fabric-loom' version "${loom_version}"
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-version = project.mod_version
+def mcVersion = stonecutter.current.version
+version = "${project.mod_version}+${mcVersion}"
 group = project.maven_group
 
 base {
@@ -21,87 +22,58 @@ loom {
 }
 
 repositories {
-    maven { url = 'https://maven.fabricmc.net/' }
-    maven { url = 'https://www.cursemaven.com' }
-    maven {
-        url = 'https://api.modrinth.com/maven'
-        content { includeGroup 'maven.modrinth' }
-    }
     mavenCentral()
 }
 
+// Keep the runtime constraint tied to the selected Org artifact, even when
+// a newer Loader is used locally for compilation.
+def orgFile = rootProject.file("deps/${org_jar}")
+if (!orgFile.isFile()) {
+    throw new GradleException("Missing ${orgFile.name}. Run python fetch-deps.py first.")
+}
+def loaderRange = new java.util.zip.ZipFile(orgFile).withCloseable { zip ->
+    def metadata = new groovy.json.JsonSlurper().parse(zip.getInputStream(zip.getEntry('fabric.mod.json')))
+    if (metadata.id != 'carpet-org-addition') {
+        throw new GradleException("Unexpected mod in ${orgFile.name}")
+    }
+    metadata.depends.fabricloader
+}
+if (!(loaderRange ==~ />=\d+\.\d+\.\d+/)) {
+    throw new GradleException("Unexpected Loader requirement in ${orgFile.name}: ${loaderRange}")
+}
+def compileLoader = findProperty('loader_version') ?: loaderRange.substring(2)
+
 dependencies {
     testImplementation 'junit:junit:4.13.2'
-    minecraft "com.mojang:minecraft:${minecraft_version}"
-    mappings "net.fabricmc:yarn:${yarn_mappings}:v2"
-
-    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
-
-    // Carpet 1.21.8-compatible release (1.21.7/1.21.8).
-    modImplementation "curse.maven:carpet-349239:6713262"
-
-    // Carpet Org Addition 1.41.6 for Minecraft 1.21.8.
-    modImplementation "maven.modrinth:L0bOPIqR:${findProperty('org_version_id') ?: '7NtyRZWA'}"
+    minecraft "com.mojang:minecraft:${mcVersion}"
+    implementation "net.fabricmc:fabric-loader:${compileLoader}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    implementation files(rootProject.file("deps/${carpet_jar}"), orgFile)
 }
 
 def modVersion = project.version.toString().replaceFirst('^v', '')
 processResources {
-    inputs.property "version", modVersion
+    def metadata = [version: modVersion, minecraft: mcVersion == '26.1.2' ? mcVersion : mcVersion + '.x',
+                    loader: loaderRange, org: project.org_min_version]
+    inputs.properties(metadata)
 
     filesMatching("fabric.mod.json") {
-        expand "version": modVersion
+        expand metadata
     }
 }
 
 tasks.withType(JavaCompile).configureEach {
-    it.options.release = 21
+    it.options.release = 25
 }
 
 java {
     withSourcesJar()
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
 }
 
 jar {
-    from("LICENSE") {
+    from(rootProject.file("LICENSE")) {
         rename { "${it}_${archives_base_name}" }
-    }
-}
-
-// Isolated client probe. Its entry point and test world never ship in the mod.
-sourceSets {
-    probe {
-        java.srcDir 'verification/java'
-        resources.srcDir 'verification/resources'
-        compileClasspath += sourceSets.client.compileClasspath + sourceSets.client.output + sourceSets.main.output
-        runtimeClasspath += sourceSets.client.runtimeClasspath + output
-    }
-}
-
-def probeDir = "build/checks/world-${System.currentTimeMillis()}"
-loom {
-    runs {
-        checks {
-            client()
-            source sourceSets.probe
-            runDir probeDir
-            programArgs '--width', '1000', '--height', '600', '--username', 'OPCTest'
-            vmArgs '-XX:ActiveProcessorCount=6', '-Xmx2G'
-        }
-    }
-}
-
-tasks.named('runChecks') {
-    doFirst {
-        def options = file("${probeDir}/options.txt")
-        options.parentFile.mkdirs()
-        options.text = 'onboardAccessibility:false\nlang:zh_cn\nguiScale:2\nrenderDistance:3\nsimulationDistance:5\npauseOnLostFocus:false\ntutorialStep:none\n'
-    }
-    doLast {
-        if (!file("${probeDir}/logs/latest.log").text.contains('PROBE DONE')) {
-            throw new GradleException('Client probe did not complete')
-        }
     }
 }

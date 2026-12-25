@@ -1,7 +1,7 @@
 {
   "key.org-player-controller.open": "Open Org Player Controller",
   "key.org-player-controller.open_target": "Open Target Fake Player Details",
-  "category.org-player-controller": "Org Player Controller",
+  "key.category.org-player-controller.main": "Org Player Controller",
   "screen.org-player-controller.title": "Org Player Controller",
   "screen.org-player-controller.placeholder": "Player list integration will be implemented next.",
   "gui.org-player-controller.refresh": "Refresh",

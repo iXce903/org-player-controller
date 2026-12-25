@@ -2,12 +2,12 @@ package com.ixce.orgplayercontroller.client.screen;
 
 import com.ixce.orgplayercontroller.PlayerListNetwork.PlayerRow;
 import java.util.List;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.tooltip.Tooltip;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.text.Text;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.network.chat.Component;
 import static com.ixce.orgplayercontroller.client.screen.PanelRenderer.*;
 import static com.ixce.orgplayercontroller.client.screen.PlayerListScreen.*;
 
@@ -18,10 +18,10 @@ final class GroupPickerScreen extends ControllerScreen {
     private List<String> groups;
     private boolean hasRecord = true;
     private int page;
-    private TextFieldWidget newGroup;
+    private EditBox newGroup;
 
     GroupPickerScreen(PlayerListScreen list, Screen previous, PlayerRow player) {
-        super(list, Text.translatable("gui.org-player-controller.group_picker_title", player.name()));
+        super(list, Component.translatable("gui.org-player-controller.group_picker_title", player.name()));
         this.previous = previous;
         this.playerName = player.name();
         this.hasRecord = !player.occupied();
@@ -42,7 +42,7 @@ final class GroupPickerScreen extends ControllerScreen {
             this.hasRecord = player != null;
             this.currentGroups = updated;
             this.groups = available;
-            this.clearAndInit();
+            this.rebuildWidgets();
         }
     }
 
@@ -57,41 +57,41 @@ final class GroupPickerScreen extends ControllerScreen {
         int start = this.page * VISIBLE_ROWS;
         for (int index = start; index < Math.min(start + VISIBLE_ROWS, this.groups.size()); index++) {
             String group = this.groups.get(index);
-            ButtonWidget choice = this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal(shorten(textRenderer, group, 246)).withColor(currentGroups.contains(group) ? 0x55FFFF : 0xFFFFFF), button -> this.setGroup(group))
-                    .dimensions(left, top + 22 + (index - start) * BUTTON_ROW_STEP, 252, BUTTON_HEIGHT).build());
-            choice.setTooltip(Tooltip.of(Text.literal(group)));
+            Button choice = this.addRenderableWidget(Button.builder(
+                    Component.literal(shorten(font, group, 246)).withColor(currentGroups.contains(group) ? 0x55FFFF : 0xFFFFFF), button -> this.setGroup(group))
+                    .bounds(left, top + 22 + (index - start) * BUTTON_ROW_STEP, 252, BUTTON_HEIGHT).build());
+            choice.setTooltip(Tooltip.create(Component.literal(group)));
             choice.active = canSet && !this.currentGroups.equals(List.of(group));
         }
 
-        ButtonWidget backPage = this.addDrawableChild(ButtonWidget.builder(Text.literal("<"), button -> this.changePage(-1))
-                .dimensions(left, top + 102, 18, BUTTON_HEIGHT).build());
+        Button backPage = this.addRenderableWidget(Button.builder(Component.literal("<"), button -> this.changePage(-1))
+                .bounds(left, top + 102, 18, BUTTON_HEIGHT).build());
         backPage.active = this.page > 0;
-        ButtonWidget nextPage = this.addDrawableChild(ButtonWidget.builder(Text.literal(">"), button -> this.changePage(1))
-                .dimensions(left + 234, top + 102, 18, BUTTON_HEIGHT).build());
+        Button nextPage = this.addRenderableWidget(Button.builder(Component.literal(">"), button -> this.changePage(1))
+                .bounds(left + 234, top + 102, 18, BUTTON_HEIGHT).build());
         nextPage.active = this.page + 1 < this.pageCount();
 
-        Text newGroupLabel = Text.translatable("gui.org-player-controller.group_new_name");
-        String draft = this.newGroup == null ? "" : this.newGroup.getText();
-        this.newGroup = this.addDrawableChild(new TextFieldWidget(this.textRenderer,
+        Component newGroupLabel = Component.translatable("gui.org-player-controller.group_new_name");
+        String draft = this.newGroup == null ? "" : this.newGroup.getValue();
+        this.newGroup = this.addRenderableWidget(new EditBox(this.font,
                 left, top + 122, 124, BUTTON_HEIGHT, newGroupLabel));
         this.newGroup.setMaxLength(64);
-        this.newGroup.setPlaceholder(newGroupLabel);
+        this.newGroup.setHint(newGroupLabel);
         this.newGroup.setEditable(canSet);
-        ButtonWidget apply = this.addDrawableChild(ButtonWidget.builder(
-                Text.translatable("gui.org-player-controller.group_apply"), button -> this.setGroup(this.newGroup.getText().strip()))
-                .dimensions(left + 128, top + 122, 124, BUTTON_HEIGHT).build());
+        Button apply = this.addRenderableWidget(Button.builder(
+                Component.translatable("gui.org-player-controller.group_apply"), button -> this.setGroup(this.newGroup.getValue().strip()))
+                .bounds(left + 128, top + 122, 124, BUTTON_HEIGHT).build());
         apply.active = false;
-        this.newGroup.setChangedListener(value -> apply.active = canSet && !value.isBlank()
+        this.newGroup.setResponder(value -> apply.active = canSet && !value.isBlank()
                 && !this.currentGroups.equals(List.of(value.strip())));
-        this.newGroup.setText(draft);
+        this.newGroup.setValue(draft);
 
-        ButtonWidget clear = this.addDrawableChild(ButtonWidget.builder(
-                Text.translatable("gui.org-player-controller.group_clear"), button -> this.setGroup(null))
-                .dimensions(left, top + 142, 124, BUTTON_HEIGHT).build());
+        Button clear = this.addRenderableWidget(Button.builder(
+                Component.translatable("gui.org-player-controller.group_clear"), button -> this.setGroup(null))
+                .bounds(left, top + 142, 124, BUTTON_HEIGHT).build());
         clear.active = canClear && !this.currentGroups.isEmpty();
-        this.addDrawableChild(ButtonWidget.builder(Text.translatable("gui.back"), button -> this.close())
-                .dimensions(left + 128, top + 142, 124, BUTTON_HEIGHT).build());
+        this.addRenderableWidget(Button.builder(Component.translatable("gui.back"), button -> this.onClose())
+                .bounds(left + 128, top + 142, 124, BUTTON_HEIGHT).build());
     }
 
     private int pageCount() {
@@ -100,41 +100,41 @@ final class GroupPickerScreen extends ControllerScreen {
 
     private void changePage(int delta) {
         this.page += delta;
-        this.clearAndInit();
+        this.rebuildWidgets();
     }
 
     private void setGroup(String group) {
         this.owner().sendCommand(group == null ? "opcGroup clear " + quote(this.playerName)
                 : "opcGroup set " + quote(this.playerName) + " " + quote(group));
-        this.close();
+        this.onClose();
     }
 
     @Override
-    public void close() {
+    public void onClose() {
         owner().returnTo(this.previous);
         this.owner().refreshPlayers();
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+    protected void drawPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         int left = this.width / 2 - 126;
         int top = this.height / 2 - 82;
         context.fill(0, 0, this.width, this.height, 0x44000000);
-        drawWindow(context, this.textRenderer, this.title, left - PANEL_PADDING, top,
+        drawWindow(context, this.font, this.title, left - PANEL_PADDING, top,
                 left + 252 + PANEL_PADDING, top + 164);
         drawInset(context, left - PANEL_PADDING, top, left + 252 + PANEL_PADDING, top + 164);
-        Text heading = !this.hasRecord ? Text.translatable("gui.org-player-controller.player_missing")
-                : this.currentGroups.size() > 1 ? Text.translatable("gui.org-player-controller.group_replace_legacy")
-                : this.currentGroups.isEmpty() ? Text.translatable("gui.org-player-controller.no_groups")
-                : Text.translatable("gui.org-player-controller.groups", this.currentGroups.getFirst());
-        context.drawText(this.textRenderer, this.textRenderer.trimToWidth(heading.getString(), 252),
+        Component heading = !this.hasRecord ? Component.translatable("gui.org-player-controller.player_missing")
+                : this.currentGroups.size() > 1 ? Component.translatable("gui.org-player-controller.group_replace_legacy")
+                : this.currentGroups.isEmpty() ? Component.translatable("gui.org-player-controller.no_groups")
+                : Component.translatable("gui.org-player-controller.groups", this.currentGroups.getFirst());
+        context.text(this.font, this.font.plainSubstrByWidth(heading.getString(), 252),
                 left, top + 7, 0xFFDDDDDD, false);
         if (this.groups.isEmpty() && this.hasRecord) {
-            context.drawText(this.textRenderer, Text.translatable("gui.org-player-controller.group_browser_empty"),
+            context.text(this.font, Component.translatable("gui.org-player-controller.group_browser_empty"),
                     left, top + 26, 0xFFDDDDDD, false);
         }
-        context.drawCenteredTextWithShadow(this.textRenderer, (this.page + 1) + "/" + this.pageCount(),
+        context.centeredText(this.font, (this.page + 1) + "/" + this.pageCount(),
                 this.width / 2, top + 106, 0xFFDDDDDD);
-        super.render(context, mouseX, mouseY, delta);
+        super.drawPanel(context, mouseX, mouseY, delta);
     }
 }

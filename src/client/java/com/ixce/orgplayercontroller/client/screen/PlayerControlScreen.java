@@ -4,12 +4,11 @@ import com.ixce.orgplayercontroller.PlayerListNetwork.PlayerRow;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.tooltip.Tooltip;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.text.Text;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.network.chat.Component;
 import static com.ixce.orgplayercontroller.client.screen.PanelRenderer.*;
 import static com.ixce.orgplayercontroller.client.screen.PlayerListScreen.*;
 
@@ -17,10 +16,10 @@ final class PlayerControlScreen extends ControllerScreen {
     private final Screen previous;
     private final String name;
     private PlayerRow player;
-    private TextFieldWidget interval;
+    private ControllerEditBox interval;
     private final List<Action> actions = new ArrayList<>();
 
-    private record Action(String key, String path, ButtonWidget button) {}
+    private record Action(String key, String path, Button button) {}
 
     PlayerControlScreen(PlayerListScreen list, Screen previous, PlayerRow player) {
         super(list, ui("control.title", player.name()));
@@ -35,18 +34,18 @@ final class PlayerControlScreen extends ControllerScreen {
     }
 
     private void action(String key, String path, int x, int y, int width) {
-        var button = addDrawableChild(ButtonWidget.builder(ui("control." + key), b -> {
-            String suffix = path.endsWith(" interval") ? " " + interval.getText() : "";
+        var button = addRenderableWidget(Button.builder(ui("control." + key), b -> {
+            String suffix = path.endsWith(" interval") ? " " + interval.getValue() : "";
             String target = StringArgumentType.escapeIfRequired(name);
             if (owner().canUseCommand("opcToggle", key)) {
-                if (path.endsWith(" interval") && (interval.getText().isEmpty() || Integer.parseInt(interval.getText()) == 0)) {
+                if (path.endsWith(" interval") && (interval.getValue().isEmpty() || Integer.parseInt(interval.getValue()) == 0)) {
                     suffix = "";
                 }
                 owner().sendCommand("opcToggle " + key + " " + target + suffix);
             } else if (owner().canUseCommand("opcAction", key)) {
                 owner().sendCommand("opcAction " + key + " " + target);
             }
-        }).dimensions(x, y, width, BUTTON_HEIGHT).build());
+        }).bounds(x, y, width, BUTTON_HEIGHT).build());
         actions.add(new Action(key, path, button));
     }
 
@@ -63,13 +62,13 @@ final class PlayerControlScreen extends ControllerScreen {
         action("use_interval", "use interval", x + 160, y + 59, 96);
         var state = player == null ? null : player.control();
         int current = state == null ? 0 : Math.max(state.attackInterval(), state.useInterval());
-        String draft = interval == null ? Integer.toString(current >= 2 ? current : 10) : interval.getText();
-        interval = addDrawableChild(new TextFieldWidget(textRenderer, x + 100, y + 59, 56, BUTTON_HEIGHT, ui("control.ticks")));
+        String draft = interval == null ? Integer.toString(current >= 2 ? current : 10) : interval.getValue();
+        interval = addRenderableWidget(new ControllerEditBox(font, x + 100, y + 59, 56, BUTTON_HEIGHT, ui("control.ticks")));
         interval.setMaxLength(10);
-        interval.setTooltip(Tooltip.of(ui("control.ticks")));
-        interval.setTextPredicate(v -> v.isEmpty() || v.matches("[0-9]+") && Long.parseLong(v) <= Integer.MAX_VALUE);
-        interval.setText(draft);
-        interval.setChangedListener(v -> updateButtons());
+        interval.setTooltip(Tooltip.create(ui("control.ticks")));
+        interval.setTextPredicate(v -> v.isEmpty() || v.matches("[0-9]{1,10}") && Long.parseLong(v) <= Integer.MAX_VALUE);
+        interval.setValue(draft);
+        interval.setResponder(v -> updateButtons());
         String[] directions = {"forward", "backward", "left", "right"};
         for (int i = 0; i < directions.length; i++) {
             action(directions[i], "move " + directions[i], x + i * 43, y + 93, 41);
@@ -82,8 +81,8 @@ final class PlayerControlScreen extends ControllerScreen {
         action("up", "look up", x + 156, y + 127, 49);
         action("down", "look down", x + 208, y + 127, 48);
         action("stop", "stop", x, y + 155, 126);
-        addDrawableChild(ButtonWidget.builder(Text.translatable("gui.back"), b -> close())
-                .dimensions(x + 130, y + 155, 126, BUTTON_HEIGHT).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.back"), b -> onClose())
+                .bounds(x + 130, y + 155, 126, BUTTON_HEIGHT).build());
         updateButtons();
     }
 
@@ -95,10 +94,10 @@ final class PlayerControlScreen extends ControllerScreen {
     private void updateButtons() {
         boolean online = player != null && player.online() && player.fake()
                 && owner().onlineFake(name);
-        boolean valid = !interval.getText().isEmpty() && Integer.parseInt(interval.getText()) > 0;
+        boolean valid = !interval.getValue().isEmpty() && Integer.parseInt(interval.getValue()) > 0;
         var state = online ? player.control() : null;
         for (Action action : actions) {
-            ButtonWidget button = action.button();
+            Button button = action.button();
             boolean running = state != null && state.running(action.key());
             boolean toggle = owner().canUseCommand("opcToggle", action.key());
             button.setTooltip(null);
@@ -106,31 +105,31 @@ final class PlayerControlScreen extends ControllerScreen {
                     && (toggle || owner().permitted(button, "opcAction", action.key()))
                     && (valid || !action.path().endsWith(" interval") || running && toggle);
             if (running && button.active) {
-                button.setTooltip(Tooltip.of(ui("control.cancel")));
+                button.setTooltip(Tooltip.create(ui("control.cancel")));
             }
-            Text label = ui("control." + action.key());
+            Component label = ui("control." + action.key());
             button.setMessage(running ? label.copy().withColor(0x55FFFF) : label);
         }
     }
 
     @Override
-    public void close() {
+    public void onClose() {
         owner().returnTo(this.previous);
         this.owner().refreshPlayers();
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+    protected void drawPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         int x = width / 2 - 128;
         int y = height / 2 - 84;
         context.fill(0, 0, width, height, 0x44000000);
-        drawWindow(context, textRenderer, title, x - PANEL_PADDING, y, x + 256 + PANEL_PADDING, y + 177);
+        drawWindow(context, font, title, x - PANEL_PADDING, y, x + 256 + PANEL_PADDING, y + 177);
         drawInset(context, x - PANEL_PADDING, y, x + 256 + PANEL_PADDING, y + 177);
-        context.drawText(textRenderer, ui("control.interaction"), x, y + 7, 0xFFDDDDDD, false);
-        context.drawText(textRenderer, ui("control.movement"), x, y + 81, 0xFFDDDDDD, false);
-        context.drawText(textRenderer, ui("control.view"), x, y + 115, 0xFFDDDDDD, false);
+        context.text(font, ui("control.interaction"), x, y + 7, 0xFFDDDDDD, false);
+        context.text(font, ui("control.movement"), x, y + 81, 0xFFDDDDDD, false);
+        context.text(font, ui("control.view"), x, y + 115, 0xFFDDDDDD, false);
         context.fill(x, y + 149, x + 256, y + 150, 0xFF696969);
-        super.render(context, mouseX, mouseY, delta);
-        this.owner().drawOperationMessages(context, this.textRenderer, this.width, this.height - 3);
+        super.drawPanel(context, mouseX, mouseY, delta);
+        this.owner().drawOperationMessages(context, this.font, this.width, this.height - 3);
     }
 }

@@ -15,41 +15,41 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.font.TextRenderer;
-import net.minecraft.client.gl.RenderPipelines;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.PlayerSkinDrawer;
-import net.minecraft.client.gui.screen.ButtonTextures;
-import net.minecraft.client.gui.screen.ConfirmScreen;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.tooltip.Tooltip;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.DirectionalLayoutWidget;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.client.network.PlayerListEntry;
-import net.minecraft.client.util.DefaultSkinHelper;
-import net.minecraft.text.Text;
-import net.minecraft.text.TranslatableTextContent;
-import net.minecraft.util.Identifier;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.PlayerFaceExtractor;
+import net.minecraft.client.gui.components.WidgetSprites;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.resources.DefaultPlayerSkin;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.Identifier;
 import static com.ixce.orgplayercontroller.client.screen.PanelRenderer.*;
 
-public final class PlayerListScreen extends Screen {
+public final class PlayerListScreen extends PanelScreen {
 
     private static final int NARROW_ROW_TOP = 85;
     private static final int SPLIT_ROW_TOP = 66;
     static final int MAX_BATCH_SIZE = 256;
     // Org increments the suffix after processing the last number.
     static final int MAX_BATCH_NUMBER = Integer.MAX_VALUE - 1;
-    private static final ButtonTextures SEARCH_TEXTURES = new ButtonTextures(
-            Identifier.ofVanilla("widget/text_field"), Identifier.ofVanilla("widget/text_field_highlighted"));
-    private final List<ButtonWidget> detailsButtons = new ArrayList<>();
+    private static final WidgetSprites SEARCH_TEXTURES = new WidgetSprites(
+            Identifier.withDefaultNamespace("widget/text_field"), Identifier.withDefaultNamespace("widget/text_field_highlighted"));
+    private final List<Button> detailsButtons = new ArrayList<>();
     enum Filter {
         ALL, ONLINE, OFFLINE, UNGROUPED
     }
 
     private ControllerLogic.Sort sort = ControllerLogic.Sort.DEFAULT;
-    private ButtonWidget backPage, nextPage;
+    private Button backPage, nextPage;
     private Filter statusFilter = Filter.ALL;
     String selectedGroupFilter;
     String search = "";
@@ -59,7 +59,7 @@ public final class PlayerListScreen extends Screen {
     private List<GroupRow> groupRows = List.of();
     final Set<String> expandedGroups = new HashSet<>();
     private List<PlayerRow> players = List.of();
-    private Text message = Text.empty();
+    private Component message = Component.empty();
     int firstRow;
     int refreshTicks;
     private final List<ControllerLogic.Batch> batches = new ArrayList<>();
@@ -67,7 +67,7 @@ public final class PlayerListScreen extends Screen {
     private Map<String, Integer> playerIndex = Map.of();
     private int detailsRefreshTicks;
     private long feedbackExpiresAt;
-    private final Deque<Text> operationMessages = new ArrayDeque<>();
+    private final Deque<Component> operationMessages = new ArrayDeque<>();
 
     private final ClientRequests roster = new ClientRequests();
     private final ClientRequests detail = new ClientRequests();
@@ -87,12 +87,12 @@ public final class PlayerListScreen extends Screen {
         return screen instanceof ControllerScreen child ? child.owner() : null;
     }
 
-    public static void receiveGameMessage(Screen screen, Text message) {
+    public static void receiveGameMessage(Screen screen, Component message) {
         var owner = ownerOf(screen);
-        if (owner == null || !(message.getContent() instanceof TranslatableTextContent text)) return;
+        if (owner == null || !(message.getContents() instanceof TranslatableContents text)) return;
         String key = text.getKey();
         boolean local = key.startsWith("gui.org-player-controller.");
-        if (!local && (owner.feedbackTicks == 0 || !(key.startsWith("carpet.commands.playerManager.")
+        if (!local && (owner.feedbackTicks == 0 || !(key.startsWith("carpet-org-addition.command.playerManager.")
                 || key.startsWith("carpet.commands.player.") || key.startsWith("commands.player.")))) return;
         if (key.equals("gui.org-player-controller.group_done")) owner.refreshTicks = 1;
         if (key.equals("gui.org-player-controller.rename_success") && owner.renameFrom != null
@@ -102,17 +102,17 @@ public final class PlayerListScreen extends Screen {
         owner.feedback(message);
     }
 
-    void feedback(Text message) {
+    void feedback(Component message) {
         if (operationMessages.size() == 3) operationMessages.removeFirst();
-        Text copy = message.copy();
-        if (message.getContent() instanceof TranslatableTextContent text && message.getStyle().getColor() == null) {
+        Component copy = message.copy();
+        if (message.getContents() instanceof TranslatableContents text && message.getStyle().getColor() == null) {
             String key = text.getKey();
             boolean partial = key.endsWith("group_done") && text.getArgs().length > 2
                     && text.getArgs()[2] instanceof Number skipped && skipped.intValue() > 0;
             int color = key.matches(".*(fail|failed|denied|invalid|missing|aborted|error|blank|already_joined|busy|condition|rule.disable)$") ? ERROR
                     : partial || key.endsWith("timeout") || key.endsWith("no_targets") ? WARNING
                     : key.endsWith("success") || key.endsWith("group_done")
-                    || key.matches("carpet[.]commands[.]playerManager[.]schedule[.](login|logout|relogin)([.](modify|cancel|set_interval))?")
+                    || key.matches("carpet-org-addition[.]command[.]playerManager[.]schedule[.](login|logout|relogin)([.](modify|cancel|set_interval))?")
                     ? ONLINE : ACCENT;
             copy = message.copy().withColor(color & 0xFFFFFF);
         }
@@ -135,7 +135,7 @@ public final class PlayerListScreen extends Screen {
         renameFrom = renameTo = null;
     }
 
-    void drawOperationMessages(DrawContext context, TextRenderer renderer, int width, int bottom) {
+    void drawOperationMessages(GuiGraphicsExtractor context, Font renderer, int width, int bottom) {
         long remaining = feedbackExpiresAt - System.nanoTime();
         if (remaining <= 0) {
             this.operationMessages.clear();
@@ -143,16 +143,16 @@ public final class PlayerListScreen extends Screen {
         if (this.operationMessages.isEmpty()) {
             return;
         }
-        List<net.minecraft.text.OrderedText> lines = new ArrayList<>();
+        List<net.minecraft.util.FormattedCharSequence> lines = new ArrayList<>();
         int panelWidth = Math.min(340, width - 12);
-        for (Text message : this.operationMessages) {
-            lines.addAll(renderer.wrapLines(message, panelWidth - 12));
+        for (Component message : this.operationMessages) {
+            lines.addAll(renderer.split(message, panelWidth - 12));
         }
-        int lineHeight = renderer.fontHeight + 2;
+        int lineHeight = renderer.lineHeight + 2;
         int controlsBottom = 0;
-        if (client.currentScreen != null) {
-            for (var child : client.currentScreen.children()) {
-                if (child instanceof net.minecraft.client.gui.widget.ClickableWidget widget && widget.visible) {
+        if (ScreenCompat.current(minecraft) != null) {
+            for (var child : ScreenCompat.current(minecraft).children()) {
+                if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget && ScreenCompat.visible(widget)) {
                     controlsBottom = Math.max(controlsBottom, widget.getY() + widget.getHeight());
                 }
             }
@@ -167,7 +167,7 @@ public final class PlayerListScreen extends Screen {
         context.fill(x, y, x + panelWidth, bottom, ((alpha * 238 / 255) << 24) | 0x18181B);
         y += padding;
         for (int index = Math.max(0, lines.size() - visible); index < lines.size(); index++) {
-            context.drawText(renderer, lines.get(index), x + 6, y, (alpha << 24) | 0xFFFFFF, true);
+            context.text(renderer, lines.get(index), x + 6, y, (alpha << 24) | 0xFFFFFF, true);
             y += lineHeight;
         }
     }
@@ -178,11 +178,6 @@ public final class PlayerListScreen extends Screen {
 
     public static void clearRememberedPlayer() {
         lastPlayerName = null;
-    }
-
-    public static boolean usesHoverOnlyButtons(Screen screen) {
-        return ownerOf(screen) != null
-                || (screen instanceof ConfirmScreen && screen.getClass().getEnclosingClass() == PlayerListScreen.class);
     }
 
     boolean isSplit() {
@@ -210,15 +205,15 @@ public final class PlayerListScreen extends Screen {
         PlayerDetailsScreen details = new PlayerDetailsScreen(this, player);
         if (this.isSplit()) {
             this.selectedDetails = details;
-            this.clearAndInit();
+            this.rebuildWidgets();
         } else {
-            this.client.setScreen(details);
+            ScreenCompat.open(this.minecraft, details);
         }
         this.fetchDetail(player.name());
     }
 
     public PlayerListScreen() {
-        super(Text.translatable("screen.org-player-controller.title"));
+        super(Component.translatable("screen.org-player-controller.title"));
     }
 
     public PlayerListScreen(String targetPlayerName) {
@@ -237,33 +232,42 @@ public final class PlayerListScreen extends Screen {
         int controlWidth = controlRight - controlLeft;
         int searchTop = top + (split ? PANEL_PADDING : 17);
         int filterTop = searchTop + BUTTON_ROW_STEP;
-        Text searchLabel = Text.translatable("gui.org-player-controller.search");
-        TextFieldWidget searchField = this.addDrawableChild(new TextFieldWidget(this.textRenderer,
+        Component searchLabel = Component.translatable("gui.org-player-controller.search");
+        EditBox searchField = this.addRenderableWidget(new EditBox(this.font,
                 controlLeft, searchTop, controlWidth - BUTTON_HEIGHT - 2, BUTTON_HEIGHT, searchLabel));
         searchField.setMaxLength(64);
-        searchField.setPlaceholder(searchLabel);
-        searchField.setText(this.search);
-        ButtonWidget clearSearch = this.addDrawableChild(new ButtonWidget(
-                controlRight - BUTTON_HEIGHT, searchTop, BUTTON_HEIGHT, BUTTON_HEIGHT, Text.literal("×"), button -> searchField.setText(""),
-                narration -> Text.translatable("gui.org-player-controller.search_clear")) {
+        searchField.setHint(searchLabel);
+        searchField.setValue(this.search);
+        Button clearSearch = this.addRenderableWidget(new Button(
+                controlRight - BUTTON_HEIGHT, searchTop, BUTTON_HEIGHT, BUTTON_HEIGHT, Component.literal("×"), button -> searchField.setValue(""),
+                narration -> Component.translatable("gui.org-player-controller.search_clear")) {
             @Override
-            protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {
+            //? if <26.4 {
+            protected void extractContents(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+            //?} else {
+            /*protected void extractContents(GuiGraphicsExtractor context) {
+            *///?}
                 boolean highlighted = this.active && this.isHovered();
-                context.drawGuiTexture(RenderPipelines.GUI_TEXTURED, SEARCH_TEXTURES.get(true, highlighted),
+                //? if <26.4 {
+                var pipeline = net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED;
+                //?} else {
+                /*var pipeline = net.minecraft.client.gui.GuiPipeline.TEXTURED;
+                *///?}
+                context.blitSprite(pipeline, SEARCH_TEXTURES.get(true, highlighted),
                         this.getX(), this.getY(), this.getWidth(), this.getHeight());
-                this.drawMessage(context, PlayerListScreen.this.textRenderer, this.active ? 0xFFFFFFFF : 0xFFA0A0A0);
+                context.centeredText(font, getMessage(), getX() + getWidth() / 2, getY() + 4, active ? 0xFFFFFFFF : 0xFFA0A0A0);
             }
         });
-        clearSearch.setTooltip(Tooltip.of(Text.translatable("gui.org-player-controller.search_clear")));
+        clearSearch.setTooltip(Tooltip.create(Component.translatable("gui.org-player-controller.search_clear")));
         clearSearch.active = !this.search.isEmpty();
-        searchField.setChangedListener(query -> {
+        searchField.setResponder(query -> {
             clearSearch.active = !query.isEmpty();
             this.search = query;
             this.selectedGroupFilter = null;
             this.filterPlayers();
         });
 
-        List<ButtonWidget> statusButtons = new ArrayList<>();
+        List<Button> statusButtons = new ArrayList<>();
         int buttonGap = split ? 3 : 2;
         int buttonSpace = controlWidth - 3 * buttonGap;
         int buttonWidth = buttonSpace / 4;
@@ -271,58 +275,58 @@ public final class PlayerListScreen extends Screen {
         int filterX = controlLeft;
         for (Filter filter : List.of(Filter.ALL, Filter.ONLINE, Filter.OFFLINE)) {
             int width = buttonWidth + (statusButtons.size() < extraPixels ? 1 : 0);
-            ButtonWidget button = this.addDrawableChild(ButtonWidget.builder(filterLabel(filter), selected -> {
+            Button button = this.addRenderableWidget(Button.builder(filterLabel(filter), selected -> {
                 this.statusFilter = filter;
                 for (int i = 0; i < statusButtons.size(); i++) {
                     statusButtons.get(i).setMessage(statusLabel(Filter.values()[i]));
                 }
                 this.filterPlayers();
-            }).dimensions(filterX, filterTop, width, BUTTON_HEIGHT).build());
+            }).bounds(filterX, filterTop, width, BUTTON_HEIGHT).build());
             button.setMessage(statusLabel(filter));
-            button.setTooltip(Tooltip.of(filterLabel(filter)));
+            button.setTooltip(Tooltip.create(filterLabel(filter)));
             statusButtons.add(button);
             filterX += width + buttonGap;
         }
-        this.addDrawableChild(ButtonWidget.builder(Text.translatable("gui.org-player-controller.group_browser"),
-                button -> this.client.setScreen(new GroupBrowserScreen(this))
-        ).dimensions(filterX, filterTop, buttonWidth, BUTTON_HEIGHT).build());
+        this.addRenderableWidget(Button.builder(Component.translatable("gui.org-player-controller.group_browser"),
+                button -> ScreenCompat.open(this.minecraft, new GroupBrowserScreen(this))
+        ).bounds(filterX, filterTop, buttonWidth, BUTTON_HEIGHT).build());
 
         int pagerY = filterTop + BUTTON_ROW_STEP;
-        this.addDrawableChild(ButtonWidget.builder(sortLabel(), button -> {
+        this.addRenderableWidget(Button.builder(sortLabel(), button -> {
             var modes = ControllerLogic.Sort.values();
             sort = modes[(sort.ordinal() + 1) % modes.length];
             button.setMessage(sortLabel());
             filterPlayers();
-        }).dimensions(controlLeft, pagerY, controlWidth - 68, BUTTON_HEIGHT).build());
-        backPage = addDrawableChild(ButtonWidget.builder(Text.literal("<"), b -> movePage(-1))
-                .dimensions(controlRight - 65, pagerY, 15, BUTTON_HEIGHT).build());
-        nextPage = addDrawableChild(ButtonWidget.builder(Text.literal(">"), b -> movePage(1))
-                .dimensions(controlRight - 15, pagerY, 15, BUTTON_HEIGHT).build());
+        }).bounds(controlLeft, pagerY, controlWidth - 68, BUTTON_HEIGHT).build());
+        backPage = addRenderableWidget(Button.builder(Component.literal("<"), b -> movePage(-1))
+                .bounds(controlRight - 65, pagerY, 15, BUTTON_HEIGHT).build());
+        nextPage = addRenderableWidget(Button.builder(Component.literal(">"), b -> movePage(1))
+                .bounds(controlRight - 15, pagerY, 15, BUTTON_HEIGHT).build());
         this.detailsButtons.clear();
         for (int row = 0; row < this.rowsPerPage(); row++) {
             int visibleRow = row;
-            ButtonWidget button = split ? new GroupListButton(controlLeft, top + SPLIT_ROW_TOP + row * BUTTON_ROW_STEP, controlWidth, visibleRow)
-                    : ButtonWidget.builder(Text.translatable("gui.org-player-controller.manage"),
+            Button button = split ? new GroupListButton(controlLeft, top + SPLIT_ROW_TOP + row * BUTTON_ROW_STEP, controlWidth, visibleRow)
+                    : Button.builder(Component.translatable("gui.org-player-controller.manage"),
                             widget -> this.selectRow(this.firstRow + visibleRow))
-                            .dimensions(controlRight - 43, top + NARROW_ROW_TOP + row * BUTTON_ROW_STEP, 43, BUTTON_HEIGHT).build();
-            this.detailsButtons.add(this.addDrawableChild(button));
+                            .bounds(controlRight - 43, top + NARROW_ROW_TOP + row * BUTTON_ROW_STEP, 43, BUTTON_HEIGHT).build();
+            this.detailsButtons.add(this.addRenderableWidget(button));
         }
         int actionTop = this.listActionTop(top);
         int actionWidth = (controlWidth - 2) / 2;
-        ButtonWidget batch = this.addDrawableChild(ButtonWidget.builder(Text.translatable("gui.org-player-controller.batch.short"),
-                button -> this.client.setScreen(new BatchPlayerScreen(this)))
-                .dimensions(controlLeft, actionTop, actionWidth, BUTTON_HEIGHT).build());
+        Button batch = this.addRenderableWidget(Button.builder(Component.translatable("gui.org-player-controller.batch.short"),
+                button -> ScreenCompat.open(this.minecraft, new BatchPlayerScreen(this)))
+                .bounds(controlLeft, actionTop, actionWidth, BUTTON_HEIGHT).build());
         batch.active = this.canUseBatchCommand("spawn") || this.canUseBatchCommand("drop");
-        batch.setTooltip(Tooltip.of(Text.translatable(batch.active
+        batch.setTooltip(Tooltip.create(Component.translatable(batch.active
                 ? "gui.org-player-controller.batch.open" : "gui.org-player-controller.batch.unavailable")));
-        ButtonWidget schedules = this.addDrawableChild(ButtonWidget.builder(Text.translatable("gui.org-player-controller.schedule.global_open"),
-                button -> this.client.setScreen(new ScheduleScreen(this, this, null)))
-                .dimensions(controlRight - actionWidth, actionTop, actionWidth, BUTTON_HEIGHT).build());
+        Button schedules = this.addRenderableWidget(Button.builder(Component.translatable("gui.org-player-controller.schedule.global_open"),
+                button -> ScreenCompat.open(this.minecraft, new ScheduleScreen(this, this, null)))
+                .bounds(controlRight - actionWidth, actionTop, actionWidth, BUTTON_HEIGHT).build());
         schedules.active = canUseCommand("playerManager", "schedule", "list");
-        schedules.setTooltip(Tooltip.of(Text.translatable("gui.org-player-controller.schedule.global_title")));
+        schedules.setTooltip(Tooltip.create(Component.translatable("gui.org-player-controller.schedule.global_title")));
 
         if (split && this.selectedDetails != null) {
-            this.selectedDetails.buildControls(this::addDrawableChild, this.textRenderer,
+            this.selectedDetails.buildControls(this::addRenderableWidget, this.font,
                     this.width / 2 - 60, top);
         }
         this.filterPlayers(false);
@@ -341,7 +345,7 @@ public final class PlayerListScreen extends Screen {
         if (!roster.send("list", rosterDigest)) {
             setListError("unsupported");
         } else if (allPlayers.isEmpty()) {
-            message = Text.translatable("screen.org-player-controller.list.loading");
+            message = Component.translatable("screen.org-player-controller.list.loading");
         }
     }
 
@@ -359,7 +363,7 @@ public final class PlayerListScreen extends Screen {
 
     private void setListError(String status) {
         replaceRoster(List.of());
-        this.message = Text.translatable("screen.org-player-controller.list." + status);
+        this.message = Component.translatable("screen.org-player-controller.list." + status);
         this.filterPlayers(false);
     }
 
@@ -410,12 +414,12 @@ public final class PlayerListScreen extends Screen {
         list.batches.removeIf(batch -> {
             if (batch.observe(list::onlineFake)) {
                 list.batchInterval = list.batchCountdown = 20;
-                list.feedback(Text.translatable("gui.org-player-controller.batch.progress",
+                list.feedback(Component.translatable("gui.org-player-controller.batch.progress",
                         batch.label, batch.total - batch.remaining(), batch.total));
             }
             return batch.remaining() == 0;
         });
-        list.message = Text.translatable("screen.org-player-controller.list.empty");
+        list.message = Component.translatable("screen.org-player-controller.list.empty");
         if (changed) list.filterPlayers(false);
         if (screen == list && list.targetPlayerName != null) {
             String name = list.targetPlayerName;
@@ -424,7 +428,7 @@ public final class PlayerListScreen extends Screen {
                     .filter(player -> player.online() && player.fake() && player.name().equalsIgnoreCase(name))
                     .findFirst().orElse(null);
             if (target == null) {
-                list.client.setScreen(null);
+                ScreenCompat.open(list.minecraft, null);
                 return;
             }
             list.selectPlayer(target);
@@ -460,7 +464,7 @@ public final class PlayerListScreen extends Screen {
         PlayerDetailsScreen details = previous == this ? selectedDetails
                 : previous instanceof PlayerDetailsScreen page ? page : null;
         if (details != null) details.awaitRefresh();
-        this.client.setScreen(previous);
+        ScreenCompat.open(this.minecraft, previous);
         if (details != null) fetchDetail(details.targetName());
     }
 
@@ -469,7 +473,7 @@ public final class PlayerListScreen extends Screen {
         else if (screen instanceof PlayerDetailsScreen details) details.failed(status);
         else {
             updateChild(screen, List.of());
-            feedback(Text.translatable("screen.org-player-controller.list." + status));
+            feedback(Component.translatable("screen.org-player-controller.list." + status));
         }
     }
 
@@ -513,15 +517,15 @@ public final class PlayerListScreen extends Screen {
         }
     }
 
-    static Text filterLabel(Filter filter) {
-        return Text.translatable("gui.org-player-controller.filter." + filter.name().toLowerCase(Locale.ROOT));
+    static Component filterLabel(Filter filter) {
+        return Component.translatable("gui.org-player-controller.filter." + filter.name().toLowerCase(Locale.ROOT));
     }
 
-    private Text sortLabel() {
+    private Component sortLabel() {
         return ui("sort." + sort.name().toLowerCase(Locale.ROOT));
     }
 
-    private Text statusLabel(Filter filter) {
+    private Component statusLabel(Filter filter) {
         return filterLabel(filter).copy().withColor(filter == statusFilter ? 0x55FFFF : 0xFFFFFF);
     }
 
@@ -554,71 +558,83 @@ public final class PlayerListScreen extends Screen {
         return name.isEmpty() ? filterLabel(Filter.UNGROUPED).getString() : name;
     }
 
-    private final class GroupListButton extends ButtonWidget {
+    private final class GroupListButton extends Button {
         private final int row;
 
         @Override
-        public boolean isSelected() {
+        //? if <26.4 {
+        public boolean isHoveredOrFocused() {
+        //?} else {
+        /*public boolean isHighlighted() {
+        *///?}
             int index = PlayerListScreen.this.firstRow + this.row;
             if (index < PlayerListScreen.this.groupRows.size() && PlayerListScreen.this.groupRows.get(index).player() == null) {
-                return this.isHovered() || (this.isFocused() && client.getNavigationType().isKeyboard());
+                return this.isHovered() || (this.isFocused() && minecraft.getLastInputType().isKeyboard());
             }
-            return super.isSelected();
+            //? if <26.4 {
+            return super.isHoveredOrFocused();
+            //?} else {
+            /*return super.isHighlighted();
+            *///?}
         }
 
         private GroupListButton(int x, int y, int width, int row) {
-            super(x, y, width, BUTTON_HEIGHT, Text.empty(),
+            super(x, y, width, BUTTON_HEIGHT, Component.empty(),
                     button -> PlayerListScreen.this.selectRow(PlayerListScreen.this.firstRow + row),
-                    DEFAULT_NARRATION_SUPPLIER);
+                    DEFAULT_NARRATION);
             this.row = row;
         }
 
         @Override
-        protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {
+        //? if <26.4 {
+        protected void extractContents(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+        //?} else {
+        /*protected void extractContents(GuiGraphicsExtractor context) {
+        *///?}
             GroupRow entry = PlayerListScreen.this.groupRows.get(PlayerListScreen.this.firstRow + this.row);
             if (entry.player() == null) {
-                super.renderWidget(context, mouseX, mouseY, delta);
+                extractDefaultSprite(context);
+                drawMessage(context, font, 0xFFFFFFFF);
                 return;
             }
             boolean selected = selectedDetails != null && selectedDetails.player.name().equalsIgnoreCase(entry.player().name());
             int background = this.isHovered() ? 0xFF4D4C60 : selected ? 0xFF225563 : 0xFF303036;
             context.fill(this.getX(), this.getY(), this.getX() + this.getWidth(), this.getY() + this.getHeight(), background);
             if (selected) context.fill(getX(), getY(), getX() + 2, getY() + getHeight(), ACCENT);
-            if (this.isHovered() || (this.isFocused() && client.getNavigationType().isKeyboard())) {
-                context.drawBorder(this.getX(), this.getY(), this.getWidth(), this.getHeight(), 0xFFFFFFFF);
+            if (this.isHovered() || (this.isFocused() && minecraft.getLastInputType().isKeyboard())) {
+                context.outline(this.getX(), this.getY(), this.getWidth(), this.getHeight(), 0xFFFFFFFF);
             } else {
                 int bottom = this.getY() + this.getHeight();
                 context.fill(this.getX(), bottom - 1, this.getX() + this.getWidth(), bottom, 0xFF888891);
             }
-            this.drawMessage(context, PlayerListScreen.this.textRenderer, 0xFFF3F3F3);
+            this.drawMessage(context, PlayerListScreen.this.font, 0xFFF3F3F3);
         }
 
-        @Override
-        public void drawMessage(DrawContext context, TextRenderer renderer, int color) {
+        public void drawMessage(GuiGraphicsExtractor context, Font renderer, int color) {
             GroupRow entry = PlayerListScreen.this.groupRows.get(PlayerListScreen.this.firstRow + this.row);
             int left = this.getX();
-            int y = this.getY() + (this.getHeight() - renderer.fontHeight) / 2;
+            int y = this.getY() + (this.getHeight() - renderer.lineHeight) / 2;
             PlayerRow player = entry.player();
             if (player == null) {
                 String arrow = PlayerListScreen.this.expandedGroups.contains(entry.group()) ? "▼" : "▶";
-                int countX = left + getWidth() - 18 - renderer.getWidth(entry.count());
-                context.drawTextWithShadow(renderer, shorten(renderer, groupLabel(entry.group()), countX - left - 8),
+                int countX = left + getWidth() - 18 - renderer.width(entry.count());
+                context.text(renderer, shorten(renderer, groupLabel(entry.group()), countX - left - 8),
                         left + 5, y, color);
-                context.drawTextWithShadow(renderer, entry.count(), countX, y, 0xFFDDDDDD);
-                context.drawTextWithShadow(renderer, arrow, left + this.getWidth() - 5 - renderer.getWidth(arrow), y, color);
+                context.text(renderer, entry.count(), countX, y, 0xFFDDDDDD);
+                context.text(renderer, arrow, left + this.getWidth() - 5 - renderer.width(arrow), y, color);
                 return;
             }
 
             String status = filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE).getString();
-            int statusWidth = renderer.getWidth(status);
+            int statusWidth = renderer.width(status);
             int nameWidth = this.getWidth() - 19 - statusWidth;
             String name = shorten(renderer, player.name(), player.comment().isEmpty() ? nameWidth : Math.min(52, nameWidth));
-            int statusX = left + 9 + renderer.getWidth(name) + 5;
-            context.drawTextWithShadow(renderer, name, left + 9, y, color);
-            context.drawTextWithShadow(renderer, status, statusX, y, player.online() ? ONLINE : MUTED);
+            int statusX = left + 9 + renderer.width(name) + 5;
+            context.text(renderer, name, left + 9, y, color);
+            context.text(renderer, status, statusX, y, player.online() ? ONLINE : MUTED);
             int commentX = statusX + statusWidth + 5;
-            String comment = renderer.trimToWidth(player.comment(), left + this.getWidth() - 5 - commentX);
-            context.drawTextWithShadow(renderer, comment, commentX, y, color);
+            String comment = renderer.plainSubstrByWidth(player.comment(), left + this.getWidth() - 5 - commentX);
+            context.text(renderer, comment, commentX, y, color);
         }
     }
 
@@ -668,22 +684,22 @@ public final class PlayerListScreen extends Screen {
         nextPage.active = firstRow < maxFirstRow();
         for (int row = 0; row < this.detailsButtons.size(); row++) {
             int index = this.firstRow + row;
-            ButtonWidget details = this.detailsButtons.get(row);
-            details.visible = index < this.rowCount();
-            if (details.visible) {
+            Button details = this.detailsButtons.get(row);
+            ScreenCompat.setVisible(details, index < this.rowCount());
+            if (ScreenCompat.visible(details)) {
                 if (this.isSplit()) {
                     GroupRow entry = this.groupRows.get(index);
                     PlayerRow player = entry.player();
-                    Text label = player == null ? Text.literal(this.groupLabel(entry.group()))
-                            : Text.literal(player.name() + " ").append(filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE))
+                    Component label = player == null ? Component.literal(this.groupLabel(entry.group()))
+                            : Component.literal(player.name() + " ").append(filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE))
                                     .append(" ").append(player.comment());
                     details.setMessage(label);
-                    details.setTooltip(Tooltip.of(label));
+                    details.setTooltip(Tooltip.create(label));
                     details.active = true;
                 } else {
-                    details.setMessage(Text.translatable("gui.org-player-controller.manage"));
+                    details.setMessage(Component.translatable("gui.org-player-controller.manage"));
                     String name = players.get(index).name();
-                    details.setTooltip(textRenderer.getWidth(name) > 94 ? Tooltip.of(Text.literal(name)) : null);
+                    details.setTooltip(font.width(name) > 94 ? Tooltip.create(Component.literal(name)) : null);
                     details.active = true;
                 }
             }
@@ -696,32 +712,37 @@ public final class PlayerListScreen extends Screen {
             if (confirmed) {
                 this.sendCommand("playerManager remove " + StringArgumentType.escapeIfRequired(player.name()));
             }
-        }, Text.translatable("gui.org-player-controller.remove"),
-                Text.translatable("gui.org-player-controller.remove.confirm", player.name()));
+        }, Component.translatable("gui.org-player-controller.remove"),
+                Component.translatable("gui.org-player-controller.remove.confirm", player.name()));
     }
 
-    void showConfirmation(BooleanConsumer action, Text title, Text message) {
-        this.client.setScreen(new ControllerConfirmation(action, title, message));
+    void showConfirmation(BooleanConsumer action, Component title, Component message) {
+        ScreenCompat.open(this.minecraft, new ControllerConfirmation(action, title, message));
     }
 
     private final class ControllerConfirmation extends ConfirmScreen {
         private final Screen origin;
 
-        ControllerConfirmation(BooleanConsumer action, Text title, Text message) {
+        ControllerConfirmation(BooleanConsumer action, Component title, Component message) {
             super(action, title, message);
-            origin = PlayerListScreen.this.client.currentScreen;
+            origin = ScreenCompat.current(PlayerListScreen.this.minecraft);
         }
 
         PlayerListScreen owner() { return PlayerListScreen.this; }
 
         @Override
-        protected void addButtons(DirectionalLayoutWidget buttons) {
+        protected void addButtons(LinearLayout buttons) {
             super.addButtons(buttons);
-            buttons.forEachChild(button -> button.setHeight(BUTTON_HEIGHT));
+            buttons.visitWidgets(button -> button.setHeight(BUTTON_HEIGHT));
         }
         @Override
-        public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
-            super.renderBackground(context, mouseX, mouseY, delta);
+        //? if <26.4 {
+        public void extractBackground(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+            super.extractBackground(context, mouseX, mouseY, delta);
+        //?} else {
+        /*public void extractBackground(GuiGraphicsExtractor context) {
+            super.extractBackground(context);
+        *///?}
             int left = this.layout.getX() - PANEL_PADDING;
             int top = this.layout.getY() - PANEL_PADDING;
             int right = this.layout.getX() + this.layout.getWidth() + PANEL_PADDING;
@@ -733,7 +754,7 @@ public final class PlayerListScreen extends Screen {
     }
 
     void sendCommand(String command) {
-        var connection = this.client.getNetworkHandler();
+        var connection = this.minecraft.getConnection();
         if (connection != null) {
             if (feedbackTicks == 0) {
                 this.operationMessages.clear();
@@ -746,22 +767,26 @@ public final class PlayerListScreen extends Screen {
             } else {
                 detailsRefreshTicks = 4;
             }
-            connection.sendChatCommand(command);
+            connection.sendCommand(command);
         }
     }
 
-    boolean permitted(ButtonWidget button, String... path) {
+    boolean permitted(Button button, String... path) {
         boolean allowed = canUseCommand(path);
-        if (!allowed) button.setTooltip(Tooltip.of(Text.translatable("gui.org-player-controller.no_permission")));
+        if (!allowed) button.setTooltip(Tooltip.create(Component.translatable("gui.org-player-controller.no_permission")));
         return allowed;
     }
 
     boolean canUseCommand(String... path) {
-        var connection = this.client.getNetworkHandler();
+        var connection = this.minecraft.getConnection();
         if (connection == null) {
             return false;
         }
-        CommandNode<?> node = connection.getCommandDispatcher().getRoot();
+        //? if <26.4 {
+        CommandNode<?> node = connection.getCommands().getRoot();
+        //?} else {
+        /*CommandNode<?> node = ((carpet.mixins.CommandBoxAccessor<?>) connection.commandSuggestions()).carpet$getDispatcher().getRoot();
+        *///?}
         for (String segment : path) {
             node = node.getChild(segment);
             if (node == null) {
@@ -777,7 +802,7 @@ public final class PlayerListScreen extends Screen {
 
     @Override
     public void tick() {
-        Screen screen = client.currentScreen;
+        Screen screen = ScreenCompat.current(minecraft);
         String name = activeName(screen);
         if (roster.tickTimeout()) {
             setListError("error");
@@ -796,7 +821,7 @@ public final class PlayerListScreen extends Screen {
         }
         batches.removeIf(batch -> {
             if (!batch.expired()) return false;
-            feedback(Text.translatable("gui.org-player-controller.batch.timeout", batch.label, batch.remaining()));
+            feedback(Component.translatable("gui.org-player-controller.batch.timeout", batch.label, batch.remaining()));
             return true;
         });
         if (!batches.isEmpty() && --batchCountdown <= 0 && !roster.busy()) {
@@ -808,7 +833,7 @@ public final class PlayerListScreen extends Screen {
     }
 
     @Override
-    public boolean shouldPause() {
+    public boolean isPauseScreen() {
         return false;
     }
 
@@ -827,23 +852,23 @@ public final class PlayerListScreen extends Screen {
         return true;
     }
 
-    MinecraftClient game() {
-        return client;
+    Minecraft game() {
+        return minecraft;
     }
 
     void rebuild() {
-        clearAndInit();
+        rebuildWidgets();
     }
 
-    void drawHead(DrawContext context, PlayerRow player, int x, int y, int size) {
-        var connection = this.client.getNetworkHandler();
-        PlayerListEntry entry = connection == null ? null : connection.getPlayerListEntry(player.name());
-        PlayerSkinDrawer.draw(context, entry == null ? DefaultSkinHelper.getSteve() : entry.getSkinTextures(),
+    void drawHead(GuiGraphicsExtractor context, PlayerRow player, int x, int y, int size) {
+        var connection = this.minecraft.getConnection();
+        PlayerInfo entry = connection == null ? null : connection.getPlayerInfo(player.name());
+        PlayerFaceExtractor.extractRenderState(context, entry == null ? DefaultPlayerSkin.getDefaultSkin() : entry.getSkin(),
                 x, y, size);
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+    protected void drawPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         int centerX = this.listCenter();
         boolean split = this.isSplit();
         int left = centerX - 140;
@@ -856,29 +881,29 @@ public final class PlayerListScreen extends Screen {
             int detailsLeft = this.width / 2 - 60;
             int detailsPaneLeft = listRight + FRAME_MARGIN;
             int bodyRight = detailsLeft + 258 + PANEL_PADDING;
-            drawWindow(context, this.textRenderer, this.title, listLeft, top, bodyRight, bottom);
+            drawWindow(context, this.font, this.title, listLeft, top, bodyRight, bottom);
             drawInset(context, listLeft, top, listRight, bottom);
             drawInset(context, detailsPaneLeft, top, bodyRight, bottom);
             if (this.selectedDetails == null) {
-                context.drawCenteredTextWithShadow(this.textRenderer,
-                        Text.translatable("gui.org-player-controller.select_player"),
+                context.centeredText(this.font,
+                        Component.translatable("gui.org-player-controller.select_player"),
                         detailsLeft + 130, top + 90, 0xFFDDDDDD);
             } else {
-                this.selectedDetails.drawDetails(context, this.textRenderer, detailsLeft, top, true);
+                this.selectedDetails.drawDetails(context, this.font, detailsLeft, top, true);
             }
         } else {
-            drawWindow(context, textRenderer, title, listLeft, top + 11, listRight, bottom);
+            drawWindow(context, font, title, listLeft, top + 11, listRight, bottom);
             drawInset(context, listLeft, top + 11, listRight, top + NARROW_ROW_TOP - PANEL_PADDING);
             drawInset(context, listLeft, top + NARROW_ROW_TOP - PANEL_PADDING, listRight, bottom);
         }
 
         String pages = (firstRow / rowsPerPage() + 1) + "/" + (maxFirstRow() / rowsPerPage() + 1);
-        context.drawCenteredTextWithShadow(textRenderer, shorten(textRenderer, pages, 34),
+        context.centeredText(font, shorten(font, pages, 34),
                 listRight - PANEL_PADDING - 32, backPage.getY() + 4, 0xFFDDDDDD);
         if (this.players.isEmpty()) {
-            Text emptyMessage = this.allPlayers.isEmpty() ? this.message
-                    : Text.translatable("screen.org-player-controller.list.no_matches");
-            context.drawCenteredTextWithShadow(this.textRenderer, shorten(textRenderer, emptyMessage.getString(), listRight - listLeft - 12),
+            Component emptyMessage = this.allPlayers.isEmpty() ? this.message
+                    : Component.translatable("screen.org-player-controller.list.no_matches");
+            context.centeredText(this.font, shorten(font, emptyMessage.getString(), listRight - listLeft - 12),
                     centerX, top + (split ? 115 : 125), 0xFFFFFFFF);
         }
         for (int row = 0; !split && row < this.rowsPerPage() && this.firstRow + row < this.players.size(); row++) {
@@ -887,24 +912,24 @@ public final class PlayerListScreen extends Screen {
             context.fill(left + 9, y, centerX + 131, y + BUTTON_ROW_STEP - 1, row % 2 == 0 ? 0xFF4A4A4A : 0xFF414141);
             this.drawHead(context, player, left + 13, y + 2, 16);
             int textX = left + 34;
-            context.drawText(this.textRenderer, shorten(this.textRenderer, player.name(), 94),
+            context.text(this.font, shorten(this.font, player.name(), 94),
                     textX, y + 6, 0xFFFFFFFF, true);
             context.fill(centerX - 8, y + 8, centerX - 3, y + 13,
                     player.online() ? ONLINE : MUTED);
-            context.drawText(this.textRenderer, filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE),
+            context.text(this.font, filterLabel(player.online() ? Filter.ONLINE : Filter.OFFLINE),
                     centerX + 1, y + 6, player.online() ? ONLINE : MUTED, true);
             String group = player.groups().isEmpty() ? filterLabel(Filter.UNGROUPED).getString()
                     : String.join(", ", player.groups());
-            if ((textRenderer.getWidth(player.name()) > 94 || textRenderer.getWidth(group) > 40)
+            if ((font.width(player.name()) > 94 || font.width(group) > 40)
                     && mouseX >= left + 9 && mouseX < centerX + 80 && mouseY >= y && mouseY < y + BUTTON_HEIGHT) {
-                context.drawTooltip(textRenderer, Text.literal(player.name() + " " + group), mouseX, mouseY);
+                context.setTooltipForNextFrame(font, Component.literal(player.name() + " " + group), mouseX, mouseY);
             }
-            context.drawText(this.textRenderer, shorten(textRenderer, group, 40),
+            context.text(this.font, shorten(font, group, 40),
                     centerX + 40, y + 6, 0xFFDDDDDD, true);
         }
 
-        super.render(context, mouseX, mouseY, delta);
-        this.drawOperationMessages(context, this.textRenderer, this.width, this.height - 3);
+        super.drawPanel(context, mouseX, mouseY, delta);
+        this.drawOperationMessages(context, this.font, this.width, this.height - 3);
     }
 
     static String quote(String value) {

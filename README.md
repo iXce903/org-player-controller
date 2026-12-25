@@ -1,6 +1,15 @@
-# Org Player Controller
+# Org Player Controller · Minecraft 26.x
 
-适配 Minecraft 1.21.8 的 Fabric 模组，提供图形界面来管理 Carpet Org Addition 的假玩家。
+v0.3.4 使用一份源码构建四个 Fabric 安装包。1.21.8 在独立项目中维护。
+
+| Minecraft | Fabric API 编译版本 | Carpet | Org 最低版本 | Loader 最低版本 |
+| --- | --- | --- | --- | --- |
+| 26.1.2 | 0.155.3 | 26.1+v260402 | 1.46.0 | 0.18.4 |
+| 26.2 | 0.161.0 | 26.2+v260616 | 1.46.0 | 0.19.3 |
+| 26.3 | 0.167.0 | 26.3+v260915 | 1.46.0 | 0.19.5 |
+| 26.4 | 0.169.3 | 26.4+v261209 | 1.47.0 | 0.20.1 |
+
+构建时从各目标选用的 Org JAR 读取 fabric.mod.json 的 depends.fabricloader，同时用作默认编译版本和发布包的 Loader 下限。安装时还要满足实际安装的 Fabric API、Carpet 和 Org 的要求。
 
 ## v0.3.3
 
@@ -9,69 +18,46 @@
 - 批量创建按提交批次分别统计，每批最多 256 名，独立等待 1300 刻。进度按观察到的在线假玩家计算，包含原先已在线的同名假玩家。编号和分隔符计入名称长度，未开放局域网的单人世界上限为 40，联机上限为 16。
 - 分组任务等待复核时不占用其他分组的派发机会。名单未变化时省略重复数据传输，名单索引和分组统计按需更新。
 
-## 功能
+## 安装
 
-- 搜索和筛选已保存或在线的假玩家。
-- 查看假玩家资料，编辑注释和分组，管理保存记录。
-- 让整个分组上线或下线，设置定时计划，控制在线假玩家的动作。
-- 按名称前缀和编号范围批量创建假玩家，或让它们批量丢出随身物品。
+将 build/libs 中对应游戏版本的安装包（例如 org-player-controller-v0.3.4+26.3.jar）放入实例的 mods 目录，并安装同一 Minecraft 版本的 Fabric API、Fabric Carpet 和 Carpet Org Addition。每个模组只保留一份。带 sources 的 JAR 用于查阅源码。deps 是开发依赖缓存，里面有多个游戏版本的依赖，不能整体放进 mods。
 
-## 安装与使用
+联机需要客户端和服务端都安装相同版本的本模组。按 P 打开名单，按 O 查看准星指向的假玩家。再次点击高亮的持续动作可单独取消，点击跳跃只执行一次。按钮可用性取决于服务器授予的命令权限。周期重登还要求启用 fakePlayerSpawnMemoryLeakFix。
 
-依赖 Fabric Loader 0.16.14 或更高版本、适配 Minecraft 1.21.8 的 Fabric API、Carpet 和 Carpet Org Addition 1.41.0–1.41.7。开发构建使用 Carpet Org Addition 1.41.6。
+## 构建
 
-联机时，在服务端和需要使用界面的客户端安装 Org Player Controller。单人游戏只需装到本地游戏实例。
+参考 [Seamless Gradient Glass 的 26.x 分支](https://github.com/iXce903/seamless-gradient-glass/tree/26.x)，使用 Stonecutter 管理各版本。构建使用 JDK 25 和项目自带的 Gradle Wrapper。在项目根目录运行以下命令。首次下载或更换依赖后运行 fetch-deps.py，脚本会校验 dependencies.json 中的 SHA-512。
 
-按 `P` 打开假玩家列表。准星对准在线假玩家后按 `O`，可直接打开它的资料页。两个快捷键都可以在 Minecraft 的「控制」设置中修改。
+~~~powershell
+python fetch-deps.py
+.\gradlew.bat build
+~~~
 
-联机时，界面操作受服务端的 `/playerManager` 和 `/player` 命令权限限制。周期重登需要服务端开启 `fakePlayerSpawnMemoryLeakFix` 规则。
+build 和 buildAndCollect 都会构建并测试全部目标，安装包和源码包统一放在 build/libs，历史包保留。只构建一个版本可运行以下命令，产物在 versions/26.4/build/libs。
 
-## 从源码构建
+~~~powershell
+.\gradlew.bat :26.4:build
+~~~
 
-使用 JDK 21。在项目目录下，Windows 运行 `.\gradlew.bat build`，Linux 或 macOS 运行 `./gradlew build`。Gradle 会在构建时下载模组依赖，生成的可安装 JAR 位于 `build/libs`。
+## 维护
 
-## v0.3.1 单独取消动作
+- 共享源码、资源、单元测试在 src。Stonecutter 的默认开发版本为 26.3。用条件注释隔离版本差异，勿直接编辑 versions 下的 build/generated。
+- 根 gradle.properties 的 mod_version 统一控制发布版本。游戏后缀自动添加，内部版本号去掉 v 前缀。
+- settings.gradle 注册游戏版本。每个 versions/<游戏版本>/gradle.properties 分别指定 Fabric API、Carpet、Org 和 Org 下限。替换 JAR 时也要更新 dependencies.json。无需手填 Loader 下限。
+- 可用 -Ploader_version=0.20.1 临时调整编译环境，发布包仍跟随 Org 的 Loader 声明。不要用全局 -Porg_jar 给所有目标套用同一个游戏版本的依赖。
 
-- 再次点击已高亮的前进、后退、左移、右移、蹲下、持续左键、持续右键、周期左键或周期右键，只停止对应动作。修改周期时，先点击取消，再输入新间隔并开启。
-- 单人游戏直接可用。联机时需同步更新服务端并具备对应的 Carpet 操作权限。v0.3.3 起，缺少服务端身份校验的控制按钮不可用。
+## 复测
 
-## v0.3.0 界面操作
+[v0.3.4 四版本测试记录](verification/summary-v0.3.4.md)
 
-- 主列表可以按名称、分组和注释搜索。点击排序按钮循环切换默认、在线优先和名称排序。双栏模式下在组内排序，组名右侧显示当前筛选结果中的在线人数和总人数。使用滚轮或左右按钮翻页。
-- 批量操作默认从编号 1 开始。Tab 切换输入框，输入有效时在输入框内按 Enter 创建。批量丢物品仍需单独点击并确认。
-- 点击时间单位切换秒、分钟和小时，剩余时间按时、分、秒显示。周期重登按每秒 20 游戏刻换算。
-- 玩家控制页按交互、移动和视角分区。青色表示服务器报告的持续动作，移动方向高亮需要服务端同步更新。转向等瞬时动作不会保持高亮。
+verification/Probe.java 是独立测试模组。脚本用发布 JAR 在 build/checks 下新建隔离世界，使用离线测试身份。需要 Windows、JDK 25、本机缓存的游戏依赖和资源。MC_ROOT 指向 .minecraft 目录，MC_API_DIR 可指定额外的 Fabric API 缓存。资源索引缺失时脚本会尝试 build/assets。
 
-## v0.2.1 操作说明
+~~~powershell
+python verification/run.py --all
+~~~
 
-- 客户端和服务端都更新后，名单使用轻量数据，选中玩家的实时信息单独请求。旧版通信通道仍保留。要保护同名真人信息，务必更新服务端。
-- 单人定时页只显示该假玩家的计划。Org 的取消命令按玩家生效，点击「取消全部」会取消该玩家的所有计划。
-- 整组操作由服务器排队，每个游戏刻最多检查 5 名目标。最后一批提交 100 刻后复核在线状态。「未确认或跳过」包括已变更分组、无法执行以及复核时尚未完成的操作。操作者离线后停止继续派发。
-- 批量创建进度按已观察到的在线假玩家计数，包含提交前已在线的同名假玩家。客户端最长等待 1300 刻，超时不会撤回服务器已接收的命令。
-
-## 回归测试
-
-使用 JDK 21 执行 `./gradlew test`，Windows 下使用 `.\gradlew.bat test`。报告位于 `build/reports/tests/test/index.html`。
-默认使用 Org Addition 1.41.6。可用 `./gradlew test --rerun-tasks -Porg_version_id=DgmGwDZl` 切换到 1.41.7，1.41.0 的版本 ID 为 `561UW9sY`。
-
-联机或单人集成测试请使用独立测试存档，建议覆盖以下场景。
-
-1. 为 A 和 B 各建一项定时计划，在 B 的资料页执行取消，确认全服列表仍保留 A 的计划。
-2. 在测试数据中加入与当前真人同名的记录，确认详情不显示实时坐标、血量和控制项。
-3. 主列表精准筛选某组后改名，确认成员与展开状态保留。让假玩家下线，确认动作页自动禁用。
-4. 验证整组下线和上线的提交数与复核结果，另用无管理权限的客户端检查禁用提示和服务端拒绝。
-
-## 客户端回归与双版本对照
-
-- 使用 JDK 21 运行 `.\gradlew.bat runChecks`，会在 `build/checks` 内创建独立世界。测试入口位于 `verification/java`，不会随发布包分发。
-- 两个相邻项目均构建后运行 `python verification/parity.py`，核对版本、界面、控制动作、命令入口、网络字段、翻译和单元测试，并检查两个发布包。
-
-## 发布构建
-
-- 每次发布前，在 `gradle.properties` 中递增 `mod_version`。采用 `v<模组版本>+<Minecraft 版本>` 格式，后缀取目标 `minecraft_version`。
-- 确认 `build/libs` 中生成了新版安装包，例如 `org-player-controller-v0.3.3+1.21.8.jar`。
-- 保留旧版 JAR。如果旧版保存在 `build/libs`，构建时避免执行 `clean`，并在构建后确认旧版文件仍在。
+单独测试可设置 OPC_GAME 为一个目标版本，再运行 python verification/run.py。默认选择 26.3。原 26.3 的六组合检查使用 python verification/matrix.py --resume，需另备对应版本的 Fabric API。[v0.3.3 历史测试记录](verification/summary-v0.3.3.md)
 
 ## 许可证
 
-本项目采用 MIT 许可证。详见 [LICENSE](LICENSE)。
+本项目采用 MIT 许可证。第三方依赖遵循各自的许可。

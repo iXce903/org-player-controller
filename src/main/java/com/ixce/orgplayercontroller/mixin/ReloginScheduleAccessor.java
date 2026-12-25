@@ -1,6 +1,6 @@
 package com.ixce.orgplayercontroller.mixin;
 
-import org.carpetorgaddition.periodic.task.schedule.ReLoginTask;
+import boat.carpetorgaddition.periodic.task.schedule.ReLoginTask;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 

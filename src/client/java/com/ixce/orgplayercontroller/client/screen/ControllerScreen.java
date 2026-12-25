@@ -1,12 +1,11 @@
 package com.ixce.orgplayercontroller.client.screen;
 
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.text.Text;
+import net.minecraft.network.chat.Component;
 
-abstract class ControllerScreen extends Screen {
+abstract class ControllerScreen extends PanelScreen {
     private final PlayerListScreen list;
 
-    ControllerScreen(PlayerListScreen list, Text title) {
+    ControllerScreen(PlayerListScreen list, Component title) {
         super(title);
         this.list = list;
     }
@@ -25,7 +24,7 @@ abstract class ControllerScreen extends Screen {
     }
 
     @Override
-    public boolean shouldPause() {
+    public boolean isPauseScreen() {
         return false;
     }
 }

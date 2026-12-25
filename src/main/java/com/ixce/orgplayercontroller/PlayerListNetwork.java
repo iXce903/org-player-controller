@@ -1,13 +1,12 @@
 package com.ixce.orgplayercontroller;
 
-import net.minecraft.util.math.Direction;
+import net.minecraft.core.Direction;
 import carpet.fakes.ServerPlayerInterface;
 import carpet.helpers.EntityPlayerActionPack.Action;
 import carpet.helpers.EntityPlayerActionPack.ActionType;
 import carpet.patches.EntityPlayerMPFake;
 import com.ixce.orgplayercontroller.mixin.ActionPackAccessor;
 import com.ixce.orgplayercontroller.mixin.ActionAccessor;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.ixce.orgplayercontroller.mixin.DelayedScheduleAccessor;
 import com.ixce.orgplayercontroller.mixin.ReloginScheduleAccessor;
 import com.google.gson.Gson;
@@ -15,10 +14,18 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 import com.mojang.brigadier.tree.CommandNode;
+//? if <26.4 {
+import static com.mojang.brigadier.arguments.StringArgumentType.string;
+import static com.mojang.brigadier.arguments.IntegerArgumentType.integer;
+//?} else {
+/*import static net.minecraft.commands.arguments.StringArgument.string;
+import static net.minecraft.commands.arguments.IntegerArgument.integer;
+*///?}
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.minecraft.server.command.CommandManager;
-import net.minecraft.text.Text;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,23 +33,25 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import com.mojang.brigadier.CommandDispatcher;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
-import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.command.ServerCommandSource;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.util.Identifier;
-import org.carpetorgaddition.periodic.ServerComponentCoordinator;
-import org.carpetorgaddition.periodic.fakeplayer.FakePlayerSerializer;
-import org.carpetorgaddition.periodic.task.schedule.DelayedLoginTask;
-import org.carpetorgaddition.periodic.task.schedule.DelayedLogoutTask;
-import org.carpetorgaddition.periodic.task.schedule.PlayerScheduleTask;
-import org.carpetorgaddition.periodic.task.schedule.ReLoginTask;
-import org.carpetorgaddition.util.FetcherUtils;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.resources.Identifier;
+import boat.carpetorgaddition.periodic.ServerComponentCoordinator;
+import boat.carpetorgaddition.periodic.fakeplayer.FakePlayerSerializer;
+import boat.carpetorgaddition.periodic.task.schedule.DelayedLoginTask;
+import boat.carpetorgaddition.periodic.task.schedule.DelayedLogoutTask;
+import boat.carpetorgaddition.periodic.task.schedule.PlayerScheduleTask;
+import boat.carpetorgaddition.periodic.task.schedule.ReLoginTask;
+
 
 public final class PlayerListNetwork {
     private static final Gson GSON = new Gson();
@@ -60,26 +69,26 @@ public final class PlayerListNetwork {
     private PlayerListNetwork() {
     }
 
-    public record Request(int sequence) implements CustomPayload {
-        public static final Id<Request> ID = new Id<>(Identifier.of(OrgPlayerController.MOD_ID, "list_request"));
-        public static final PacketCodec<RegistryByteBuf, Request> CODEC =
-                PacketCodec.tuple(PacketCodecs.VAR_INT, Request::sequence, Request::new);
+    public record Request(int sequence) implements CustomPacketPayload {
+        public static final Type<Request> ID = new Type<>(Identifier.fromNamespaceAndPath(OrgPlayerController.MOD_ID, "list_request"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC =
+                StreamCodec.composite(ByteBufCodecs.VAR_INT, Request::sequence, Request::new);
 
         @Override
-        public Id<Request> getId() {
+        public Type<Request> type() {
             return ID;
         }
     }
 
-    public record Response(int sequence, String status, String json) implements CustomPayload {
-        public static final Id<Response> ID = new Id<>(Identifier.of(OrgPlayerController.MOD_ID, "list_response"));
-        public static final PacketCodec<RegistryByteBuf, Response> CODEC = PacketCodec.tuple(
-                PacketCodecs.VAR_INT, Response::sequence,
-                PacketCodecs.string(32), Response::status,
-                PacketCodecs.string(MAX_JSON_LENGTH), Response::json, Response::new);
+    public record Response(int sequence, String status, String json) implements CustomPacketPayload {
+        public static final Type<Response> ID = new Type<>(Identifier.fromNamespaceAndPath(OrgPlayerController.MOD_ID, "list_response"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Response> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, Response::sequence,
+                ByteBufCodecs.stringUtf8(32), Response::status,
+                ByteBufCodecs.stringUtf8(MAX_JSON_LENGTH), Response::json, Response::new);
 
         @Override
-        public Id<Response> getId() {
+        public Type<Response> type() {
             return ID;
         }
 
@@ -98,39 +107,39 @@ public final class PlayerListNetwork {
     }
 
     /** Separate channel keeps legacy clients and servers wire-compatible. */
-    public record Query(int sequence, String kind, String target) implements CustomPayload {
-        public static final Id<Query> ID = new Id<>(Identifier.of(OrgPlayerController.MOD_ID, "query_v2"));
-        public static final PacketCodec<RegistryByteBuf, Query> CODEC = PacketCodec.tuple(
-                PacketCodecs.VAR_INT, Query::sequence, PacketCodecs.string(16), Query::kind,
-                PacketCodecs.string(256), Query::target, Query::new);
+    public record Query(int sequence, String kind, String target) implements CustomPacketPayload {
+        public static final Type<Query> ID = new Type<>(Identifier.fromNamespaceAndPath(OrgPlayerController.MOD_ID, "query_v2"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Query> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, Query::sequence, ByteBufCodecs.stringUtf8(16), Query::kind,
+                ByteBufCodecs.stringUtf8(256), Query::target, Query::new);
 
         @Override
-        public Id<Query> getId() {
+        public Type<Query> type() {
             return ID;
         }
     }
 
-    public record ScheduleRequest(int sequence) implements CustomPayload {
-        public static final Id<ScheduleRequest> ID = new Id<>(Identifier.of(OrgPlayerController.MOD_ID, "schedule_request"));
-        public static final PacketCodec<RegistryByteBuf, ScheduleRequest> CODEC =
-                PacketCodec.tuple(PacketCodecs.VAR_INT, ScheduleRequest::sequence, ScheduleRequest::new);
+    public record ScheduleRequest(int sequence) implements CustomPacketPayload {
+        public static final Type<ScheduleRequest> ID = new Type<>(Identifier.fromNamespaceAndPath(OrgPlayerController.MOD_ID, "schedule_request"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ScheduleRequest> CODEC =
+                StreamCodec.composite(ByteBufCodecs.VAR_INT, ScheduleRequest::sequence, ScheduleRequest::new);
 
         @Override
-        public Id<ScheduleRequest> getId() {
+        public Type<ScheduleRequest> type() {
             return ID;
         }
     }
 
-    public record ScheduleResponse(int sequence, String status, boolean canCancel, String json) implements CustomPayload {
-        public static final Id<ScheduleResponse> ID = new Id<>(Identifier.of(OrgPlayerController.MOD_ID, "schedule_response"));
-        public static final PacketCodec<RegistryByteBuf, ScheduleResponse> CODEC = PacketCodec.tuple(
-                PacketCodecs.VAR_INT, ScheduleResponse::sequence,
-                PacketCodecs.string(32), ScheduleResponse::status,
-                PacketCodecs.BOOLEAN, ScheduleResponse::canCancel,
-                PacketCodecs.string(MAX_JSON_LENGTH), ScheduleResponse::json, ScheduleResponse::new);
+    public record ScheduleResponse(int sequence, String status, boolean canCancel, String json) implements CustomPacketPayload {
+        public static final Type<ScheduleResponse> ID = new Type<>(Identifier.fromNamespaceAndPath(OrgPlayerController.MOD_ID, "schedule_response"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ScheduleResponse> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, ScheduleResponse::sequence,
+                ByteBufCodecs.stringUtf8(32), ScheduleResponse::status,
+                ByteBufCodecs.BOOL, ScheduleResponse::canCancel,
+                ByteBufCodecs.stringUtf8(MAX_JSON_LENGTH), ScheduleResponse::json, ScheduleResponse::new);
 
         @Override
-        public Id<ScheduleResponse> getId() {
+        public Type<ScheduleResponse> type() {
             return ID;
         }
 
@@ -143,72 +152,72 @@ public final class PlayerListNetwork {
 
     public static void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {
-            CommandNode<ServerCommandSource> root = dispatcher.getRoot();
-            var toggle = CommandManager.literal("opcToggle")
-                    .requires(source -> canUse(root, source, "playerManager", "list")
-                            && canUse(root, source, "player", "player", "stop"));
+            CommandNode<CommandSourceStack> root = dispatcher.getRoot();
+            var toggle = Commands.literal("opcToggle")
+                    .requires(requirement(source -> canUse(root, source, "playerManager", "list")
+                            && canUse(root, source, "player", "player", "stop")));
             for (var entry : TOGGLES.entrySet()) {
                 String key = entry.getKey();
                 String[] path = ("player player " + entry.getValue()).split(" ");
-                var target = CommandManager.argument("name", StringArgumentType.string())
+                var target = Commands.argument("name", string())
                         .executes(ctx -> toggleAction(ctx.getSource(), StringArgumentType.getString(ctx, "name"), key, 0));
                 if (entry.getValue().endsWith(" interval")) {
-                    target.then(CommandManager.argument("ticks", IntegerArgumentType.integer(1))
+                    target.then(Commands.argument("ticks", integer(1))
                             .executes(ctx -> toggleAction(ctx.getSource(), StringArgumentType.getString(ctx, "name"),
                                     key, IntegerArgumentType.getInteger(ctx, "ticks"))));
                 }
-                toggle.then(CommandManager.literal(key).requires(source -> canUse(root, source, path)
-                        && (!key.equals("sneak") || canUse(root, source, "player", "player", "unsneak"))).then(target));
+                toggle.then(Commands.literal(key).requires(requirement(source -> canUse(root, source, path)
+                        && (!key.equals("sneak") || canUse(root, source, "player", "player", "unsneak")))).then(target));
             }
             dispatcher.register(toggle);
-            var once = CommandManager.literal("opcAction")
-                    .requires(source -> canUse(root, source, "playerManager", "list"));
+            var once = Commands.literal("opcAction")
+                    .requires(requirement(source -> canUse(root, source, "playerManager", "list")));
             SINGLE_ACTIONS.forEach((key, command) -> {
                 String[] path = ("player player " + command).split(" ");
-                once.then(CommandManager.literal(key).requires(source -> canUse(root, source, path))
-                        .then(CommandManager.argument("name", StringArgumentType.string())
+                once.then(Commands.literal(key).requires(requirement(source -> canUse(root, source, path)))
+                        .then(Commands.argument("name", string())
                                 .executes(ctx -> singleAction(ctx.getSource(),
                                         StringArgumentType.getString(ctx, "name"), key))));
             });
             dispatcher.register(once);
-            dispatcher.register(CommandManager.literal("opcRenameGroup")
-                    .requires(source -> canUse(root, source, "playerManager", "group", "add")
-                            && canUse(root, source, "playerManager", "group", "remove"))
-                    .then(CommandManager.argument("old", StringArgumentType.string())
-                            .then(CommandManager.argument("name", StringArgumentType.string())
+            dispatcher.register(Commands.literal("opcRenameGroup")
+                    .requires(requirement(source -> canUse(root, source, "playerManager", "group", "add")
+                            && canUse(root, source, "playerManager", "group", "remove")))
+                    .then(Commands.argument("old", string())
+                            .then(Commands.argument("name", string())
                                     .executes(context -> renameGroup(context.getSource(),
                                             StringArgumentType.getString(context, "old"),
                                             StringArgumentType.getString(context, "name"))))));
-            var group = CommandManager.literal("opcGroup")
-                    .requires(source -> canUse(root, source, "playerManager", "list"));
+            var group = Commands.literal("opcGroup")
+                    .requires(requirement(source -> canUse(root, source, "playerManager", "list")));
             for (String action : List.of("spawn", "disconnect")) {
                 boolean disconnect = action.equals("disconnect");
-                group.then(CommandManager.literal(action)
-                        .requires(source -> disconnect ? canUse(root, source, "player", "player", "kill")
-                                : canUse(root, source, "playerManager", "spawn"))
-                        .then(CommandManager.argument("group", StringArgumentType.string())
+                group.then(Commands.literal(action)
+                        .requires(requirement(source -> disconnect ? canUse(root, source, "player", "player", "kill")
+                                : canUse(root, source, "playerManager", "spawn")))
+                        .then(Commands.argument("group", string())
                                 .executes(context -> runGroup(context.getSource(),
                                         StringArgumentType.getString(context, "group"), disconnect))));
             }
-            group.then(CommandManager.literal("set")
-                    .requires(source -> canUse(root, source, "playerManager", "group", "add"))
-                    .then(CommandManager.argument("player", StringArgumentType.string())
-                            .then(CommandManager.argument("group", StringArgumentType.string())
+            group.then(Commands.literal("set")
+                    .requires(requirement(source -> canUse(root, source, "playerManager", "group", "add")))
+                    .then(Commands.argument("player", string())
+                            .then(Commands.argument("group", string())
                                     .executes(context -> changeGroup(root, context.getSource(),
                                             StringArgumentType.getString(context, "player"),
                                             StringArgumentType.getString(context, "group"))))));
-            group.then(CommandManager.literal("clear")
-                    .requires(source -> canUse(root, source, "playerManager", "group", "remove"))
-                    .then(CommandManager.argument("player", StringArgumentType.string())
+            group.then(Commands.literal("clear")
+                    .requires(requirement(source -> canUse(root, source, "playerManager", "group", "remove")))
+                    .then(Commands.argument("player", string())
                             .executes(context -> changeGroup(root, context.getSource(),
                                     StringArgumentType.getString(context, "player"), null))));
             dispatcher.register(group);
         });
-        PayloadTypeRegistry.playC2S().register(Request.ID, Request.CODEC);
-        PayloadTypeRegistry.playS2C().register(Response.ID, Response.CODEC);
-        PayloadTypeRegistry.playC2S().register(ScheduleRequest.ID, ScheduleRequest.CODEC);
-        PayloadTypeRegistry.playS2C().register(ScheduleResponse.ID, ScheduleResponse.CODEC);
-        PayloadTypeRegistry.playC2S().register(Query.ID, Query.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Request.ID, Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Response.ID, Response.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ScheduleRequest.ID, ScheduleRequest.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(ScheduleResponse.ID, ScheduleResponse.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Query.ID, Query.CODEC);
         GroupJobs.register();
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ROSTERS::remove);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(ROSTERS::remove);
@@ -225,11 +234,11 @@ public final class PlayerListNetwork {
         });
     }
 
-    private static void players(ServerPlayerEntity player, int sequence, String target, boolean details) {
+    private static void players(ServerPlayer player, int sequence, String target, boolean details) {
         if (!ServerPlayNetworking.canSend(player, Response.ID)) return;
-        var source = player.getCommandSource();
+        var source = player.createCommandSourceStack();
         MinecraftServer server = source.getServer();
-        var root = server.getCommandManager().getDispatcher().getRoot();
+        var root = dispatcher(server).getRoot();
         if (!canUse(root, source, "playerManager", "list")) {
             ServerPlayNetworking.send(player, new Response(sequence, "denied", ""));
             return;
@@ -255,10 +264,10 @@ public final class PlayerListNetwork {
         }
     }
 
-    private static void schedules(ServerPlayerEntity player, int sequence, String target, boolean split) {
+    private static void schedules(ServerPlayer player, int sequence, String target, boolean split) {
         if (!ServerPlayNetworking.canSend(player, ScheduleResponse.ID)) return;
         try {
-            sendSchedules(sequence, player.getCommandSource(), target, split,
+            sendSchedules(sequence, player.createCommandSourceStack(), target, split,
                     response -> ServerPlayNetworking.send(player, response));
         } catch (RuntimeException exception) {
             OrgPlayerController.LOGGER.error("Could not read schedules", exception);
@@ -266,15 +275,15 @@ public final class PlayerListNetwork {
         }
     }
 
-    private static void sendSchedules(int sequence, ServerCommandSource source, String target,
+    private static void sendSchedules(int sequence, CommandSourceStack source, String target,
                                       boolean split, Consumer<ScheduleResponse> send) {
         MinecraftServer server = source.getServer();
-        CommandNode<ServerCommandSource> root = server.getCommandManager().getDispatcher().getRoot();
+        CommandNode<CommandSourceStack> root = dispatcher(server).getRoot();
         if (!canUse(root, source, "playerManager", "schedule", "list")) {
             send.accept(new ScheduleResponse(sequence, "denied", false, ""));
             return;
         }
-        List<ScheduleRow> rows = ServerComponentCoordinator.getCoordinator(server).getServerTaskManager()
+        List<ScheduleRow> rows = ServerComponentCoordinator.of(server).getServerTaskManager()
                 .stream(PlayerScheduleTask.class)
                 .filter(task -> target.isEmpty() || target.equalsIgnoreCase(task.getPlayerName()))
                 .map(task -> switch (task) {
@@ -298,7 +307,24 @@ public final class PlayerListNetwork {
         JsonParts.send(json, (status, data) -> send.accept(new ScheduleResponse(sequence, status, cancel, data)));
     }
 
-    static boolean canUse(CommandNode<ServerCommandSource> node, ServerCommandSource source, String... path) {
+    public static CommandDispatcher<CommandSourceStack> dispatcher(MinecraftServer server) {
+        //? if <26.4 {
+        return server.getCommands().getDispatcher();
+        //?} else {
+        /*return ((carpet.fakes.CommandsInterface) server.getCommands()).carpet$getDispatcher();
+        *///?}
+    }
+
+    // 26.4 converts command requirements when building the parse and suggestion trees.
+    private static Predicate<CommandSourceStack> requirement(Predicate<CommandSourceStack> check) {
+        //? if <26.4 {
+        return check;
+        //?} else {
+        /*return new carpet.helpers.CommandSourceRequirement<>(check);
+        *///?}
+    }
+
+    static boolean canUse(CommandNode<CommandSourceStack> node, CommandSourceStack source, String... path) {
         for (String segment : path) {
             node = node.getChild(segment);
             if (node == null || !node.canUse(source)) {
@@ -308,80 +334,86 @@ public final class PlayerListNetwork {
         return true;
     }
 
-    private static int renameGroup(ServerCommandSource source, String oldName, String newName) {
-        List<FakePlayerSerializer> records = FetcherUtils.getFakePlayerSerializationManager(source.getServer()).list();
+    private static int renameGroup(CommandSourceStack source, String oldName, String newName) {
+        List<FakePlayerSerializer> records = ServerComponentCoordinator.of(source.getServer()).getPlayerSerializationManager().listAll();
         List<FakePlayerSerializer> members = records.stream()
                 .filter(record -> record.getGroups().contains(oldName)).toList();
         if (newName.isBlank() || !newName.equals(newName.strip()) || newName.length() > 64
                 || records.stream().anyMatch(record -> record.getGroups().contains(newName))) {
-            source.sendError(Text.translatable("gui.org-player-controller.rename_invalid"));
+            source.sendFailure(Component.translatable("gui.org-player-controller.rename_invalid"));
             return 0;
         }
         if (members.isEmpty()) {
-            source.sendError(Text.translatable("gui.org-player-controller.rename_missing"));
+            source.sendFailure(Component.translatable("gui.org-player-controller.rename_missing"));
             return 0;
         }
         for (FakePlayerSerializer member : members) {
             member.removeFromGroup(oldName);
             member.addToGroup(newName);
         }
-        source.sendFeedback(() -> Text.translatable("gui.org-player-controller.rename_success", newName), false);
+        source.sendSuccess(() -> Component.translatable("gui.org-player-controller.rename_success", newName), false);
         return members.size();
     }
 
-    private static int changeGroup(CommandNode<ServerCommandSource> root, ServerCommandSource source,
+    private static int changeGroup(CommandNode<CommandSourceStack> root, CommandSourceStack source,
                                    String playerName, String target) {
-        var manager = FetcherUtils.getFakePlayerSerializationManager(source.getServer());
+        var manager = ServerComponentCoordinator.of(source.getServer()).getPlayerSerializationManager();
         FakePlayerSerializer player = manager.get(playerName).orElse(null);
         if (player == null) {
-            source.sendError(Text.translatable("gui.org-player-controller.group_record_missing", playerName));
+            source.sendFailure(Component.translatable("gui.org-player-controller.group_record_missing", playerName));
             return 0;
         }
         if (target != null && (target.isBlank() || ((target.length() > 64 || !target.equals(target.strip()))
-                && manager.list().stream().noneMatch(record -> record.getGroups().contains(target))))) {
-            source.sendError(Text.translatable("gui.org-player-controller.group_name_invalid"));
+                && manager.listAll().stream().noneMatch(record -> record.getGroups().contains(target))))) {
+            source.sendFailure(Component.translatable("gui.org-player-controller.group_name_invalid"));
             return 0;
         }
         List<String> previous = player.getGroups().stream()
                 .filter(name -> name != null && !name.isBlank() && !name.equals(target)).toList();
         if (!previous.isEmpty() && !canUse(root, source, "playerManager", "group", "remove")) {
-            source.sendError(Text.translatable("gui.org-player-controller.group_change_denied"));
+            source.sendFailure(Component.translatable("gui.org-player-controller.group_change_denied"));
             return 0;
         }
         if (target != null && !player.getGroups().contains(target)) {
             player.addToGroup(target);
         }
         previous.forEach(player::removeFromGroup);
-        source.sendFeedback(() -> target == null
-                ? Text.translatable("gui.org-player-controller.group_clear_success", player.getFakePlayerName())
-                : Text.translatable("gui.org-player-controller.group_set_success", player.getFakePlayerName(), target), false);
+        source.sendSuccess(() -> target == null
+                ? Component.translatable("gui.org-player-controller.group_clear_success", player.getName())
+                : Component.translatable("gui.org-player-controller.group_set_success", player.getName(), target), false);
         return 1;
     }
 
-    private static int runGroup(ServerCommandSource source, String group, boolean disconnect) {
+    private static int runGroup(CommandSourceStack source, String group, boolean disconnect) {
         MinecraftServer server = source.getServer();
         return GroupJobs.enqueue(server, source, group, disconnect);
     }
 
     private static List<PlayerRow> readPlayers(MinecraftServer server, String target, boolean details) {
         Map<String, PlayerRow> rows = new LinkedHashMap<>();
-        var manager = FetcherUtils.getFakePlayerSerializationManager(server);
-        var records = target == null ? manager.list() : manager.get(target).stream().toList();
+        var manager = ServerComponentCoordinator.of(server).getPlayerSerializationManager();
+        var records = target == null ? manager.listAll() : manager.get(target).stream().toList();
         for (FakePlayerSerializer saved : records) {
-            String name = saved.getFakePlayerName();
+            String name = saved.getName();
             JsonObject data = details ? saved.toJson() : null;
             Map<String, Integer> startup = new LinkedHashMap<>();
-            if (data != null && data.has("startup")) {
-                for (JsonElement element : data.getAsJsonArray("startup")) {
+            if (data != null && data.has("startup_action")) {
+                for (JsonElement element : data.getAsJsonArray("startup_action")) {
                     JsonObject action = element.getAsJsonObject();
-                    startup.put(action.get("action").getAsString(), action.get("delay").getAsInt());
+                    JsonObject function = action.getAsJsonObject("function");
+                    if (function != null && function.has("value") && function.get("value").isJsonPrimitive()) {
+                        String value = function.get("value").getAsString();
+                        if (List.of("use", "attack", "kill").contains(value)) {
+                            startup.put(value, action.get("delay").getAsInt());
+                        }
+                    }
                 }
             }
-            ServerPlayerEntity online = server.getPlayerManager().getPlayer(name);
+            ServerPlayer online = server.getPlayerList().getPlayerByName(name);
             rows.put(name.toLowerCase(Locale.ROOT),
                     new PlayerRow(name, online != null, true, online instanceof EntityPlayerMPFake,
-                            ((com.ixce.orgplayercontroller.mixin.AutoLoginAccessor) (Object) saved).opc$isAutoLogin(),
-                            saved.hasComment() ? saved.getComment() : "", saved.getGroups().stream()
+                            saved.isAutologin(),
+                            Objects.toString(saved.getComment(), ""), saved.getGroups().stream()
                                     .filter(Objects::nonNull)
                                     .filter(group -> !group.isBlank())
                                     .sorted().toList(), Map.copyOf(startup),
@@ -390,18 +422,18 @@ public final class PlayerListNetwork {
                             details ? ControlState.read(online) : null,
                             details && online instanceof EntityPlayerMPFake ? PlayerHealth.read(online) : null));
         }
-        var players = server.getPlayerManager();
+        var players = server.getPlayerList();
         if (target != null) {
-            addOnline(rows, players.getPlayer(target), details);
+            addOnline(rows, players.getPlayerByName(target), details);
         } else {
-            for (var online : players.getPlayerList()) addOnline(rows, online, details);
+            for (var online : players.getPlayers()) addOnline(rows, online, details);
         }
         return List.copyOf(rows.values());
     }
 
-    private static void addOnline(Map<String, PlayerRow> rows, ServerPlayerEntity online, boolean details) {
+    private static void addOnline(Map<String, PlayerRow> rows, ServerPlayer online, boolean details) {
         if (!(online instanceof EntityPlayerMPFake)) return;
-        String name = online.getNameForScoreboard();
+        String name = online.getScoreboardName();
         rows.computeIfAbsent(name.toLowerCase(Locale.ROOT), ignored -> new PlayerRow(
                 name, true, false, true, false, "", List.of(), Map.of(),
                 details ? new PlayerLocation(online) : null, details ? ControlState.read(online) : null,
@@ -409,8 +441,8 @@ public final class PlayerListNetwork {
     }
 
     public record PlayerLocation(String dimension, int x, int y, int z) {
-        public PlayerLocation(ServerPlayerEntity player) {
-            this(player.getWorld().getRegistryKey().getValue().toString(),
+        public PlayerLocation(ServerPlayer player) {
+            this(player.level().dimension().identifier().toString(),
                     player.getBlockX(), player.getBlockY(), player.getBlockZ());
         }
 
@@ -429,8 +461,8 @@ public final class PlayerListNetwork {
             "turn_left", "turn left", "turn_right", "turn right", "turn_back", "turn back",
             "up", "look up", "down", "look down", "stop", "stop");
 
-    private static int singleAction(ServerCommandSource source, String name, String key) {
-        var player = source.getServer().getPlayerManager().getPlayer(name);
+    private static int singleAction(CommandSourceStack source, String name, String key) {
+        var player = source.getServer().getPlayerList().getPlayerByName(name);
         if (!(player instanceof EntityPlayerMPFake)) return 0;
         var pack = ((ServerPlayerInterface) player).getActionPack();
         switch (key) {
@@ -454,8 +486,8 @@ public final class PlayerListNetwork {
             "forward", "move forward", "backward", "move backward",
             "left", "move left", "right", "move right", "sneak", "sneak");
 
-    private static int toggleAction(ServerCommandSource source, String name, String key, int ticks) {
-        var player = source.getServer().getPlayerManager().getPlayer(name);
+    private static int toggleAction(CommandSourceStack source, String name, String key, int ticks) {
+        var player = source.getServer().getPlayerList().getPlayerByName(name);
         if (!(player instanceof EntityPlayerMPFake)) return 0;
         var pack = ((ServerPlayerInterface) player).getActionPack();
         // Resolve both clicks on the server, even when the client has not received the first update yet.
@@ -497,7 +529,7 @@ public final class PlayerListNetwork {
             this(attackInterval, useInterval, sneaking, 0, 0, false, false);
         }
 
-        private static ControlState read(ServerPlayerEntity player) {
+        private static ControlState read(ServerPlayer player) {
             if (!(player instanceof EntityPlayerMPFake)) {
                 return null;
             }
@@ -505,7 +537,7 @@ public final class PlayerListNetwork {
             var accessor = (ActionPackAccessor) pack;
             var actions = accessor.opc$getActions();
             return new ControlState(interval(actions.get(ActionType.ATTACK)), interval(actions.get(ActionType.USE)),
-                    player.isSneaking(), accessor.opc$getForward(), accessor.opc$getStrafing(),
+                    player.isShiftKeyDown(), accessor.opc$getForward(), accessor.opc$getStrafing(),
                     periodic(actions.get(ActionType.ATTACK)), periodic(actions.get(ActionType.USE)));
         }
 
@@ -519,7 +551,7 @@ public final class PlayerListNetwork {
     }
 
     public record PlayerHealth(float current, float maximum) {
-        private static PlayerHealth read(ServerPlayerEntity player) {
+        private static PlayerHealth read(ServerPlayer player) {
             return player == null ? null : new PlayerHealth(player.getHealth(), player.getMaxHealth());
         }
     }

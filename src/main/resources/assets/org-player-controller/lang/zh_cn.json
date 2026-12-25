@@ -1,7 +1,7 @@
 {
   "key.org-player-controller.open": "打开 Org 玩家控制器",
   "key.org-player-controller.open_target": "打开准星指向的假人资料",
-  "category.org-player-controller": "Org 玩家控制器",
+  "key.category.org-player-controller.main": "Org 玩家控制器",
   "screen.org-player-controller.title": "Org 玩家控制器",
   "screen.org-player-controller.placeholder": "下一步将接入 Carpet Org Addition 玩家列表。",
   "gui.org-player-controller.refresh": "刷新",

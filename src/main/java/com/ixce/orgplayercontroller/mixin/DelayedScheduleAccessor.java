@@ -1,7 +1,7 @@
 package com.ixce.orgplayercontroller.mixin;
 
-import org.carpetorgaddition.periodic.task.schedule.DelayedLoginTask;
-import org.carpetorgaddition.periodic.task.schedule.DelayedLogoutTask;
+import boat.carpetorgaddition.periodic.task.schedule.DelayedLoginTask;
+import boat.carpetorgaddition.periodic.task.schedule.DelayedLogoutTask;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 

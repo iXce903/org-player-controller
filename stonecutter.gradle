@@ -1,0 +1,25 @@
+plugins {
+    id 'dev.kikugie.stonecutter'
+}
+
+stonecutter.active '26.3'
+
+stonecutter.tasks {
+    order('build')
+}
+
+tasks.register('buildAndCollect', Copy) {
+    group = 'build'
+    description = 'Build and test all targets, then collect release and source jars.'
+    subprojects.each { target ->
+        dependsOn target.tasks.named('build')
+        from target.tasks.named('jar')
+        from target.tasks.named('sourcesJar')
+    }
+    into layout.buildDirectory.dir('libs')
+}
+
+tasks.register('build') {
+    group = 'build'
+    dependsOn 'buildAndCollect'
+}
